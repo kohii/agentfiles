@@ -1,0 +1,41 @@
+#!/bin/bash
+# Create a branch/worktree after fetching its base remote, without an upstream.
+set -euo pipefail
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "Usage: git wt-add <branch> [base=HEAD]" >&2
+    exit 2
+fi
+
+branch_name="$1"
+base_branch="${2:-HEAD}"
+git check-ref-format --branch "$branch_name" >/dev/null
+git rev-parse --verify "${base_branch}^{commit}" >/dev/null
+worktree_dir=$("$(dirname "$0")/git-wt-path" "$branch_name")
+base_ref=$(git rev-parse --symbolic-full-name "$base_branch")
+remote=""
+
+if [[ "$base_ref" == refs/remotes/* ]]; then
+    # Remote names may contain '/'; use the longest matching name.
+    while IFS= read -r candidate; do
+        if [[ "$base_ref" == "refs/remotes/$candidate/"* && ${#candidate} -gt ${#remote} ]]; then
+            remote="$candidate"
+        fi
+    done < <(git remote)
+elif [[ "$base_ref" == refs/heads/* ]]; then
+    remote=$(git for-each-ref --format='%(upstream:remotename)' "$base_ref")
+fi
+
+if [[ -z "$remote" ]] && git remote get-url origin >/dev/null 2>&1; then
+    remote=origin
+fi
+if [[ -n "$remote" && "$remote" != . ]]; then
+    git fetch "$remote"
+elif [[ -z "$remote" && -n "$(git remote)" ]]; then
+    echo "Base remote is ambiguous. Specify a remote branch: git wt-add <branch> <remote>/<base>" >&2
+    exit 2
+fi
+
+# Local bases retain their commits for stacked work; remote bases use the fetched ref.
+git worktree add --no-track -b "$branch_name" "$worktree_dir" "$base_branch"
+echo "Created worktree: $worktree_dir"

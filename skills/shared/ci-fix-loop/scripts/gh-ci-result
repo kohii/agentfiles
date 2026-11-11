@@ -1,0 +1,420 @@
+#!/bin/bash
+
+# Get GitHub Actions CI result: wait until all runs are completed (poll every 30s),
+# then output status and failed run/job details with logs. Output is optimized for coding agents.
+# If all runs are already completed, returns immediately without waiting.
+
+set -euo pipefail
+
+## Defaults and usage
+POLL_INTERVAL="${GH_CI_POLL_INTERVAL:-30}"
+# Right after a push, GitHub may not have registered any run yet. Wait this long
+# for runs to appear before giving up with CI_STATUS=no_runs (exit 2).
+NO_RUNS_GRACE="${GH_CI_NO_RUNS_GRACE:-300}"
+# How long gh may keep failing (network, rate limit) before giving up with CI_STATUS=error.
+GH_FAILURE_GRACE="${GH_CI_FAILURE_GRACE:-600}"
+REPO_ARG=()
+REPORT_FILE=""
+usage() {
+    echo "Usage: $(basename "$0") [OPTIONS] [BRANCH|COMMIT_SHA|PR_NUMBER|PR_URL|RUN_ID]" >&2
+    echo "" >&2
+    echo "  Polls every ${POLL_INTERVAL}s until all relevant workflow runs are completed," >&2
+    echo "  then prints CI status and (on failure) run/job info and failed step logs." >&2
+    echo "  If all runs are already completed, returns immediately without waiting." >&2
+    echo "" >&2
+    echo "  Target (one of):" >&2
+    echo "    BRANCH       Branch name (default: current branch from git)" >&2
+    echo "    COMMIT_SHA   Commit SHA to filter runs" >&2
+    echo "    PR_NUMBER    PR number; uses branch from gh pr view" >&2
+    echo "    PR_URL       https://github.com/owner/repo/pull/NUMBER" >&2
+    echo "    RUN_URL      https://github.com/owner/repo/actions/runs/RUN_ID(/job/JOB_ID)" >&2
+    echo "    OWNER/REPO#NUMBER   e.g. owner/repo#123" >&2
+    echo "    RUN_ID       Single workflow run ID to wait for" >&2
+    echo "" >&2
+    echo "  Options:" >&2
+    echo "    -R, --repo OWNER/REPO   Repository" >&2
+    echo "    -i, --interval SECS     Poll interval (default: ${POLL_INTERVAL})" >&2
+    echo "    -o, --report-file PATH  Write failed step logs to PATH ('-' for stdout; default: stdout)" >&2
+    echo "    -h, --help               This help" >&2
+    exit 1
+}
+
+require_cmd() {
+    local cmd="$1"
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "Error: required command '$cmd' not found in PATH" >&2
+        exit 1
+    fi
+}
+
+## Parse options and target
+TARGET=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -R|--repo) REPO_ARG=(--repo "$2"); shift 2 ;;
+        -i|--interval) POLL_INTERVAL="$2"; shift 2 ;;
+        -o|--report-file) REPORT_FILE="$2"; shift 2 ;;
+        -h|--help) usage ;;
+        -*) echo "Error: unknown option $1" >&2; usage ;;
+        *)
+            # Extra targets used to be dropped silently, so a call for several
+            # PRs reported on the first one alone.
+            if [ -n "$TARGET" ]; then
+                echo "Error: one target per call (got '$TARGET' and '$1'). Run once per PR." >&2
+                usage
+            fi
+            TARGET="$1"; shift ;;
+    esac
+done
+
+require_cmd gh
+require_cmd jq
+
+# A run or job counts as failed unless it ended in one of these. A cancelled run
+# verified nothing, so it is not success.
+# shellcheck disable=SC2016 # $c is a jq variable
+NOT_OK='((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c)) == null'
+
+GH_CI_CACHE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gh-ci-result.XXXXXX")
+# Invoked by the EXIT trap.
+# shellcheck disable=SC2329
+cleanup() {
+    rm -rf -- "$GH_CI_CACHE_DIR"
+}
+trap cleanup EXIT
+
+fetch_failed_job_log() {
+    local run_id="$1"
+    local job_id="$2"
+    env XDG_CACHE_HOME="$GH_CI_CACHE_DIR" gh run view "$run_id" \
+        ${REPO_ARG[@]+"${REPO_ARG[@]}"} --job "$job_id" --log-failed
+}
+
+if [ "$REPORT_FILE" = "-" ]; then
+    REPORT_FILE=""
+fi
+
+## Helper: get HEAD commit SHA from a PR number. Sets LIST_FLAGS=(--commit SHA).
+## Returns 0 on success, 1 if PR not found or SHA unavailable.
+resolve_pr_commit() {
+    local pr_num="$1"
+    local pr_json commit
+    pr_json=$(gh pr view "$pr_num" ${REPO_ARG+"${REPO_ARG[@]}"} --json headRefOid 2>/dev/null || true)
+    if [ -z "$pr_json" ]; then
+        return 1
+    fi
+    commit=$(echo "$pr_json" | jq -r '.headRefOid // empty')
+    if [ -z "$commit" ]; then
+        return 1
+    fi
+    LIST_FLAGS=(--commit "$commit")
+    return 0
+}
+
+## Helper: find PR for a branch, then resolve to its HEAD commit SHA.
+## Falls back to the branch's local HEAD commit if no PR is found.
+resolve_branch_via_pr() {
+    local branch="$1"
+    local pr_num commit
+    # Try to find an open PR for this branch
+    pr_num=$(gh pr view "$branch" ${REPO_ARG+"${REPO_ARG[@]}"} --json number -q '.number // empty' 2>/dev/null || true)
+    if [ -n "$pr_num" ] && resolve_pr_commit "$pr_num"; then
+        return
+    fi
+    # No PR found; use the branch's HEAD commit to avoid stale run history
+    commit=$(git rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$commit" ]; then
+        LIST_FLAGS=(--commit "$commit")
+    else
+        LIST_FLAGS=(--branch "$branch")
+    fi
+}
+
+## Resolve branch/commit/run list for polling
+# Sets: LIST_FLAGS (for gh run list), or RUN_IDS (single run to watch)
+LIST_FLAGS=()
+RUN_IDS=()
+resolve_target() {
+    local branch commit pr_num run_id owner repo_name
+    if [ -n "$TARGET" ]; then
+        # Actions run URL: https://github.com/OWNER/REPO/actions/runs/RUN_ID(/job/JOB_ID)?
+        if [[ "$TARGET" =~ ^https?://github\.com/([^/]+)/([^/]+)/actions/runs/([0-9]+)(/job/([0-9]+))?(/.*)?$ ]]; then
+            owner="${BASH_REMATCH[1]}"
+            repo_name="${BASH_REMATCH[2]}"
+            run_id="${BASH_REMATCH[3]}"
+            REPO_ARG=(--repo "$owner/$repo_name")
+            RUN_IDS+=("$run_id")
+            return
+        fi
+        # PR URL
+        if [[ "$TARGET" =~ ^https?://github\.com/([^/]+)/([^/]+)/pull/([0-9]+)(/.*)?$ ]]; then
+            owner="${BASH_REMATCH[1]}"
+            repo_name="${BASH_REMATCH[2]}"
+            pr_num="${BASH_REMATCH[3]}"
+            REPO_ARG=(--repo "$owner/$repo_name")
+            if resolve_pr_commit "$pr_num"; then
+                return
+            fi
+            echo "Error: could not get HEAD commit for PR $pr_num" >&2
+            exit 1
+        fi
+        # owner/repo#number
+        if [[ "$TARGET" =~ ^([^/]+)/([^#]+)#([0-9]+)$ ]]; then
+            owner="${BASH_REMATCH[1]}"
+            repo_name="${BASH_REMATCH[2]}"
+            pr_num="${BASH_REMATCH[3]}"
+            REPO_ARG=(--repo "$owner/$repo_name")
+            if resolve_pr_commit "$pr_num"; then
+                return
+            fi
+            echo "Error: could not get HEAD commit for PR $pr_num" >&2
+            exit 1
+        fi
+        # Numeric: large → run ID, small → PR number
+        if [[ "$TARGET" =~ ^[0-9]+$ ]]; then
+            if [ "$TARGET" -gt 100000 ]; then
+                RUN_IDS+=("$TARGET")
+                return
+            fi
+            pr_num="$TARGET"
+            if resolve_pr_commit "$pr_num"; then
+                return
+            fi
+            echo "Error: could not get HEAD commit for PR $pr_num" >&2
+            exit 1
+        fi
+        # Commit SHA
+        if git rev-parse --verify "$TARGET" 2>/dev/null; then
+            commit=$(git rev-parse --verify "$TARGET" 2>/dev/null)
+            LIST_FLAGS=(--commit "$commit")
+            return
+        fi
+        # Treat as branch name: find PR, fall back to HEAD commit
+        resolve_branch_via_pr "$TARGET"
+        return
+    fi
+    # Default: current branch → find PR → use HEAD commit
+    branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    if [ -z "$branch" ] || [ "$branch" = "HEAD" ]; then
+        echo "Error: could not determine current branch; run from a git repo or pass BRANCH/COMMIT/PR/PR_URL/RUN_ID" >&2
+        exit 1
+    fi
+    resolve_branch_via_pr "$branch"
+}
+
+resolve_target
+
+# Each workflow is judged by its latest run for the commit: a run cancelled
+# because a later one replaced it (e.g. on ready_for_review) is not a failure.
+LATEST='group_by([.workflowName, .event]) | map(max_by(.createdAt)) | .[]'
+
+## Whether every job of the given runs has finished. Right after `gh run rerun`,
+## a run can report completed with its old conclusion while its jobs are queued.
+jobs_finished() {
+    local id unfinished
+    for id in "$@"; do
+        unfinished=$(gh run view "$id" ${REPO_ARG+"${REPO_ARG[@]}"} --json jobs -q '[.jobs[] | select(.status != "completed")] | length' 2>/dev/null) || return 1
+        [ "$unfinished" = 0 ] || return 1
+    done
+}
+
+## Poll until all runs are completed (exits immediately if already all completed)
+echo "Checking GitHub Actions runs (poll every ${POLL_INTERVAL}s until all completed)..." >&2
+no_runs_waited=0
+gh_failing_for=0
+while true; do
+    if [ ${#RUN_IDS[@]} -gt 0 ]; then
+        # Single run mode
+        st=$(gh run view "${RUN_IDS[0]}" ${REPO_ARG+"${REPO_ARG[@]}"} --json status,conclusion -q '.status + " " + (.conclusion // "")' 2>/dev/null || echo "unknown ")
+        status="${st%% *}"
+        conclusion="${st#* }"
+        if [ "$status" = "completed" ] || [ -n "$conclusion" ]; then
+            if jobs_finished "${RUN_IDS[0]}"; then
+                echo "Run ${RUN_IDS[0]} completed (conclusion: ${conclusion:-none})." >&2
+                break
+            fi
+            status="completed, but some jobs are still running"
+        fi
+        echo "  Run ${RUN_IDS[0]} status: $status" >&2
+    else
+        # A failed call is not "zero runs": retry, and give up only if it keeps failing.
+        if ! runs_json=$(gh run list ${REPO_ARG+"${REPO_ARG[@]}"} ${LIST_FLAGS+"${LIST_FLAGS[@]}"} --limit 50 --json databaseId,status,conclusion,workflowName,event,createdAt 2>"$GH_CI_CACHE_DIR/stderr"); then
+            gh_error=$(tr '\n' ' ' < "$GH_CI_CACHE_DIR/stderr")
+            echo "  gh run list failed: $gh_error" >&2
+            if [ "$gh_failing_for" -ge "$GH_FAILURE_GRACE" ]; then
+                echo "CI_STATUS=error"
+                echo "CI_FAILURE_REPORT_PATH="
+                echo "CI_FAILURE_SUMMARY=gh run list kept failing for ${GH_FAILURE_GRACE}s: $gh_error"
+                exit 3
+            fi
+            sleep "$POLL_INTERVAL"
+            gh_failing_for=$((gh_failing_for + (POLL_INTERVAL > 0 ? POLL_INTERVAL : 1)))
+            continue
+        fi
+        gh_failing_for=0
+        total=$(echo "${runs_json:-[]}" | jq -r 'length')
+        if [ "$total" -eq 0 ]; then
+            # Zero runs is not success: the push may not have registered runs yet.
+            if [ "$no_runs_waited" -ge "$NO_RUNS_GRACE" ]; then
+                echo "No runs registered after ${NO_RUNS_GRACE}s; giving up." >&2
+                echo "CI_STATUS=no_runs"
+                echo "CI_FAILURE_REPORT_PATH="
+                echo "CI_FAILURE_SUMMARY=No workflow runs found for target (CI has not started or does not run for it)."
+                exit 2
+            fi
+            echo "  No runs registered yet; waiting..." >&2
+            sleep "$POLL_INTERVAL"
+            no_runs_waited=$((no_runs_waited + (POLL_INTERVAL > 0 ? POLL_INTERVAL : 1)))
+            continue
+        fi
+        in_progress=$(echo "$runs_json" | jq -r '[.[] | select(.status != "completed")] | length')
+        if [ "$in_progress" -eq 0 ]; then
+            # Run IDs are numbers, so word splitting is safe.
+            # shellcheck disable=SC2046
+            if jobs_finished $(echo "$runs_json" | jq -r "$LATEST | .databaseId"); then
+                echo "All $total run(s) completed." >&2
+                break
+            fi
+            echo "  Runs: $total total, all completed, but some jobs are still running" >&2
+        else
+            echo "  Runs: $total total, $in_progress in progress" >&2
+        fi
+    fi
+    sleep "$POLL_INTERVAL"
+done
+
+## Collect failed run IDs from the final poll (a refetch could fail and hide failures)
+failed_run_ids=()
+if [ ${#RUN_IDS[@]} -gt 0 ]; then
+    case "$conclusion" in
+        success|skipped|neutral) ;;
+        *) failed_run_ids+=("${RUN_IDS[0]}") ;;
+    esac
+else
+    while read -r id; do
+        [ -z "$id" ] && continue
+        failed_run_ids+=("$id")
+    done < <(echo "$runs_json" | jq -r "$LATEST | select($NOT_OK) | .databaseId | tostring")
+fi
+
+## No failures -> exit 0 and minimal output for agents
+if [ ${#failed_run_ids[@]} -eq 0 ]; then
+    echo "CI_STATUS=success"
+    echo "CI_FAILURE_REPORT_PATH="
+    echo "CI_FAILURE_SUMMARY=No failed runs."
+    exit 0
+fi
+
+if [ -n "$REPORT_FILE" ]; then
+    if ! : > "$REPORT_FILE"; then
+        echo "Error: could not write report file '$REPORT_FILE'" >&2
+        exit 1
+    fi
+fi
+
+echo "CI_STATUS=failure"
+echo "CI_FAILURE_REPORT_PATH=$REPORT_FILE"
+
+## For each failed run: get run info and list failed jobs for agent summary
+summary_lines=()
+for run_id in "${failed_run_ids[@]}"; do
+    run_json=$(gh run view "$run_id" ${REPO_ARG+"${REPO_ARG[@]}"} --json name,displayTitle,url,conclusion,headBranch,headSha,jobs 2>/dev/null || true)
+    if [ -z "$run_json" ]; then
+        summary_lines+=("RUN_ID=$run_id (details unavailable)")
+        continue
+    fi
+    wf_name=$(echo "$run_json" | jq -r '.name // "unknown"')
+    run_url=$(echo "$run_json" | jq -r '.url // ""')
+    head_branch=$(echo "$run_json" | jq -r '.headBranch // ""')
+    run_conclusion=$(echo "$run_json" | jq -r '.conclusion // ""')
+
+    summary_lines+=("RUN_ID=$run_id WORKFLOW=\"$wf_name\" BRANCH=$head_branch CONCLUSION=$run_conclusion URL=$run_url")
+
+    # Failed jobs: collect IDs for summary output
+    failed_jobs=0
+    while read -r jid jname jconc; do
+        [ -z "$jid" ] && continue
+        summary_lines+=("  JOB_ID=$jid JOB_NAME=\"$jname\" CONCLUSION=$jconc")
+        failed_jobs=$((failed_jobs + 1))
+    done < <(echo "$run_json" | jq -r ".jobs[]? | select($NOT_OK)"' | "\(.databaseId) \(.name | gsub("\n"; " ")) \(.conclusion)"')
+    # GitHub sometimes fails a run before creating most of its jobs, leaving no
+    # failed job and no log to point at.
+    if [ "$failed_jobs" -eq 0 ]; then
+        summary_lines+=("  NO_FAILED_JOB: the run ended $run_conclusion but no job did (e.g. jobs were never created). Usually transient: gh run rerun $run_id")
+    fi
+done
+
+## Agent-oriented summary on stdout (key=value and RUN_ID/JOB_ID for parsing)
+echo "CI_FAILURE_SUMMARY_START"
+for line in "${summary_lines[@]}"; do
+    echo "$line"
+done
+echo "CI_FAILURE_SUMMARY_END"
+
+if [ -z "$REPORT_FILE" ]; then
+    echo "CI_FAILURE_LOGS_START"
+fi
+
+## Emit failed-step logs to stdout (default) or report file (when requested)
+for run_id in "${failed_run_ids[@]}"; do
+    run_json=$(gh run view "$run_id" ${REPO_ARG+"${REPO_ARG[@]}"} --json name,displayTitle,url,headBranch,headSha,jobs 2>/dev/null || true)
+    if [ -z "$run_json" ]; then
+        if [ -n "$REPORT_FILE" ]; then
+            echo "RUN_ID=$run_id details unavailable" >> "$REPORT_FILE"
+        else
+            echo "RUN_ID=$run_id details unavailable"
+        fi
+        continue
+    fi
+
+    wf_name=$(echo "$run_json" | jq -r '.name // "unknown"')
+    display_title=$(echo "$run_json" | jq -r '.displayTitle // ""')
+    run_url=$(echo "$run_json" | jq -r '.url // ""')
+    head_branch=$(echo "$run_json" | jq -r '.headBranch // ""')
+    head_sha=$(echo "$run_json" | jq -r '.headSha // ""')
+
+    if [ -n "$REPORT_FILE" ]; then
+        {
+            echo ""
+            echo "========== RUN_ID=$run_id | Workflow: $wf_name | Branch: $head_branch | SHA: $head_sha =========="
+            echo "DisplayTitle: $display_title"
+            echo "URL: $run_url"
+            echo ""
+        } >> "$REPORT_FILE"
+    else
+        echo ""
+        echo "========== RUN_ID=$run_id | Workflow: $wf_name | Branch: $head_branch | SHA: $head_sha =========="
+        echo "DisplayTitle: $display_title"
+        echo "URL: $run_url"
+        echo ""
+    fi
+
+    while read -r jid jname; do
+        [ -z "$jid" ] && continue
+        if [ -n "$REPORT_FILE" ]; then
+            {
+                echo "---------- Job: $jname (JOB_ID=$jid) ----------"
+                echo ""
+            } >> "$REPORT_FILE"
+            if ! fetch_failed_job_log "$run_id" "$jid" >> "$REPORT_FILE" 2>&1; then
+                echo "Error: failed to fetch logs for job $jid." >> "$REPORT_FILE"
+            fi
+            echo "" >> "$REPORT_FILE"
+        else
+            echo "---------- Job: $jname (JOB_ID=$jid) ----------"
+            echo ""
+            if ! fetch_failed_job_log "$run_id" "$jid" 2>&1; then
+                echo "Error: failed to fetch logs for job $jid."
+            fi
+            echo ""
+        fi
+    done < <(echo "$run_json" | jq -r ".jobs[]? | select($NOT_OK)"' | "\(.databaseId) \(.name | gsub("\n"; " "))"')
+done
+
+if [ -z "$REPORT_FILE" ]; then
+    echo "CI_FAILURE_LOGS_END"
+else
+    echo "Full failed step logs are in: $REPORT_FILE"
+fi
+
+exit 1

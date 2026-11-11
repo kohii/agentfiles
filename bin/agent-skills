@@ -1,0 +1,121 @@
+#!/bin/bash
+# skill を各ハーネスの skill ディレクトリ（~/.claude/skills・~/.codex/skills）に symlink で配る。
+# 取り込み元は、この repo の skills/ と、設定ファイルの [sources] に書いたディレクトリ。
+# どの取り込み元も shared/（Claude と Codex の両方）・claude/・codex/ の下に skill を置く。
+# Cursor は ~/.claude/skills も読むので、配布先に含めない（含めると二重に読まれる）。
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+config="${AGENTFILES_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/agentfiles/config.toml}"
+
+usage() {
+    cat >&2 <<'USAGE'
+Usage: agent-skills sync [--agent claude|codex] [--exclude-file <path>]
+       agent-skills list
+
+sync          skill を配る。配らなくなった skill と、壊れた symlink を外す
+--agent       配布先を 1 つに絞る
+--exclude-file  配らない skill の名前を 1 行に 1 つ書いたファイル（# 以降はコメント）
+list          配る skill と、配布先・取り込み元を一覧する
+USAGE
+    exit 2
+}
+
+# 取り込み元を「名前<TAB>パス」で出す。この repo が先頭
+sources() {
+    printf 'agentfiles\t%s\n' "$repo_dir/skills"
+    [ -f "$config" ] || return 0
+    awk -v home="$HOME" '
+        /^\[/ { in_sources = ($0 ~ /^\[sources\][[:space:]]*$/); next }
+        in_sources && match($0, /^[A-Za-z0-9_-]+[[:space:]]*=[[:space:]]*"[^"]*"/) {
+            name = $0; sub(/[[:space:]]*=.*/, "", name)
+            path = $0; sub(/^[^"]*"/, "", path); sub(/".*/, "", path)
+            sub(/^~/, home, path)
+            print name "\t" path
+        }
+    ' "$config"
+}
+
+# 配る skill を「取り込み元<TAB>section<TAB>skill<TAB>パス」で出す。agent を渡すとその配布先の分だけ
+skills() {
+    local agent="${1:-}" name base section dir
+    while IFS=$'\t' read -r name base; do
+        if [ ! -d "$base" ]; then
+            echo "agent-skills: 取り込み元が無い: $name ($base)" >&2
+            continue
+        fi
+        for section in shared claude codex; do
+            [ -z "$agent" ] || [ "$section" = shared ] || [ "$section" = "$agent" ] || continue
+            for dir in "$base/$section"/*/; do
+                [ -f "$dir/SKILL.md" ] || continue
+                dir="${dir%/}"
+                printf '%s\t%s\t%s\t%s\n' "$name" "$section" "$(basename "$dir")" "$dir"
+            done
+        done
+    done < <(sources)
+}
+
+sync_agent() {
+    local agent="$1" excluded="$2"
+    local runtime_dir="$HOME/.$agent/skills"
+    local expected="" section_dirs="" name base section skill dir link target
+
+    mkdir -p "$runtime_dir"
+    while IFS=$'\t' read -r name base; do
+        section_dirs+="$base/shared"$'\n'"$base/$agent"$'\n'
+    done < <(sources)
+
+    while IFS=$'\t' read -r name section skill dir; do
+        printf '%s\n' "$excluded" | grep -Fxq "$skill" && continue
+        if printf '%s' "$expected" | grep -Fxq "$skill"; then
+            echo "agent-skills: ${agent} に同名の skill が 2 つある: ${skill}（2 つ目は ${dir}）" >&2
+            return 1
+        fi
+        link="$runtime_dir/$skill"
+        if [ -e "$link" ] && [ ! -L "$link" ]; then
+            echo "agent-skills: symlink でないものがあるので置き換えない: $link" >&2
+            return 1
+        fi
+        ln -snf "$dir" "$link"
+        expected+="$skill"$'\n'
+    done < <(skills "$agent")
+
+    # 配らなくなった skill（取り込み元を指しているが一覧に無いもの）と、壊れた symlink を外す
+    for link in "$runtime_dir"/*; do
+        [ -L "$link" ] || continue
+        target="$(readlink "$link")"
+        if [ ! -e "$link" ] \
+            || { printf '%s' "$section_dirs" | grep -Fxq "$(dirname "$target")" \
+                && ! printf '%s' "$expected" | grep -Fxq "$(basename "$link")"; }; then
+            rm "$link"
+        fi
+    done
+}
+
+cmd_sync() {
+    local agents=(claude codex) excluded="" agent
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --agent) agents=("${2:?}"); shift 2 ;;
+            --exclude-file) excluded="$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "${2:?}" | sed '/^$/d')"; shift 2 ;;
+            *) usage ;;
+        esac
+    done
+    for agent in "${agents[@]}"; do
+        sync_agent "$agent" "$excluded"
+    done
+}
+
+cmd_list() {
+    local name section skill dir agents
+    while IFS=$'\t' read -r name section skill dir; do
+        case "$section" in shared) agents="claude,codex" ;; *) agents="$section" ;; esac
+        printf '%-40s %-13s %s\n' "$skill" "$agents" "${dir/#$HOME/~}"
+    done < <(skills)
+}
+
+case "${1:-}" in
+    sync) shift; cmd_sync "$@" ;;
+    list) cmd_list ;;
+    *) usage ;;
+esac

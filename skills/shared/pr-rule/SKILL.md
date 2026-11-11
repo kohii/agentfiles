@@ -1,0 +1,69 @@
+---
+name: pr-rule
+description: GitHubでPRを作成・更新・コメントする時のルール。これらの操作の直前で使う。
+---
+※ fork して他オーナーのリポジトリへ出す PR ではこのルールの対象外
+
+## draft と ready
+
+- `--draft` で作り、`checkout` skill を終えて本文の検証と作業記録を書いたら `gh pr ready` にする。ready は「この HEAD を検証した」という宣言
+- `blocked` が残る報告では ready にしない
+- ready な PR に push するときは先に `gh pr ready --undo` で draft に戻す。影響を受ける確認をやり直し、対象を新しい HEAD にしてから ready にし直す
+- draft のまま渡すのは、`blocked` が残るときと、ユーザーが求めたときだけ
+
+## PR 本文
+
+ファイルに書き、`gh pr create` / `gh pr edit` に `--body-file` で渡す。置き場は worktree 内の `.kohii/PR_BODY.md`。既存の PR を直すときは `gh pr view --json body -q .body` から起こす。
+
+- 読み手が diff を開く前に掴めるようにする: 何がなぜ変わるか、どの形で解きなぜその形か（採らなかった案があれば）、どこから読むか、割り切ったこと
+- 壊れたときの影響が大きい変更では、何が壊れうるかと戻し方も書く
+- 計画や仮説の文体、子向けの制約、検討の経緯は入れない。`technical-writing` skill で磨く
+- 同スタック内の PR の順序は GitHub が PR 画面に表示するので書かない
+- UI が変わる PR はスクリーンショットまたは録画を、`gh pr create` / `gh pr edit` の `--attach` で添付する
+  - 見た目やバリエーションは文章で説明するより画像で示す
+- Linear の関連 Issue があれば書く
+  - `Closes <issue番号>` → PR マージで自動 Done
+  - `Refs <issue番号>` → 関連づけ
+
+### 検証
+
+「## 検証」節は、読み手がこの変更をどこまで信じてよいかを判断するために書く。畳まない。
+
+- 何をどう動かして何を見たか。修正前に落ちるテスト、アプリでの操作と結果など、確かさが伝わる形で書く
+- 確かめていないことと、その理由や代わりの根拠
+- CI で分かること（lint・型・テストの通過）は書かない
+
+### 作業記録
+
+本文の最後に、作成者が後で見返すための記録を畳んで置く。
+
+```markdown
+<details>
+<summary>作業記録</summary>
+
+- 対象: ba57da41c (PR HEAD のハッシュを記載)
+- セッション: claude/claude-opus-5-5 · 6f1d2c3a-8b4e-4c2a-9d7f-1e5b3a0c9d24
+
+(checkout skill の報告)
+
+</details>
+```
+
+- セッションの行は `<ハーネス>/<モデル> · <セッション ID>`。セッション ID は Claude Code なら `$CLAUDE_CODE_SESSION_ID`、Codex なら `$CODEX_THREAD_ID`。別のセッションで手を入れたら行を足す
+- 報告の証拠が本文に書いたことと同じなら、繰り返さずに節の名前で指す
+
+## PR 作成
+
+- スタックの PR は前段のブランチを base に作り、`gh stack link 41 42 43` のように stack 全体の PR 番号を bottom→top 順に並べて GitHub の stack に登録する（PR を積むたびに全番号で再実行する。既存分は変更されない）
+  - `init` / `add` / `checkout` / `rebase` などローカル追跡系の git stack サブコマンドはブランチを切り替えるため、worktree 運用では使わない
+  - `ci-fix-loop` skill で CI 監視（うまく動かなかった場合は代替手段を探さずにフィードバック）
+- PR を作ったあとに、理解が難しそうなところがあればインラインのレビューコメントを付けて、読み手の理解を助ける
+  - 自明なものやコードコメントを読めば分かるものは付けない。ミニマムで OK
+
+## コメント
+
+- 先頭に種別を示すバッジを置く（人間のコメントと一目で区別できるようにする）
+  - `![agent:note](https://img.shields.io/badge/agent-note-blue)` — 読み手の理解を助ける注釈
+  - `![agent:review](https://img.shields.io/badge/agent-review-orange)` — レビューの指摘
+  - `![agent:comment](https://img.shields.io/badge/agent-comment-lightgrey)` — それ以外
+- `technical-writing` skill を使用。ですます調は使わない

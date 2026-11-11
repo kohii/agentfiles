@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse guard: load the skill a tool call needs before making it.
+
+- Write/Edit of Markdown in a git work tree, of HTML outside one, or of a
+  visualize / review-map / design-doc page needs technical-writing.
+- Write/Edit of a SKILL.md needs skill-writing.
+
+A subagent has to load the skill itself: the parent's context is not its own.
+When the transcript cannot be read, the call passes.
+"""
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+WRITING_MESSAGE = (
+    "人に読まれる文章（Markdown・図解）を書く前に technical-writing skill を読む。"
+    "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+)
+SKILL_MESSAGE = "SKILL.md を書く前に skill-writing skill を読む。この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+VIEWS = {"visualize", "review-map", "design-doc"}  # HTML pages agents write under these directories
+
+
+def loaded(skill):
+    """A loaded skill starts a text block with its base directory (after compaction, the
+    content of an invoked_skills attachment); a Read of the file names it in the tool input.
+    Anchored so that grep output quoting them does not count."""
+    return re.compile(
+        rf'"(?:text|content)": ?"Base directory for this skill: [^"]*/{skill}\\n'
+        rf'|"name": ?"Read", ?"input": ?\{{"(?:file_path|path)": ?"[^"]*/{skill}/SKILL\.md"'.encode()
+    )
+
+
+def in_work_tree(path):
+    folder = next((p for p in path.parents if p.is_dir()), None)
+    return folder is not None and subprocess.run(
+        ["git", "-C", str(folder), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True, text=True, timeout=3,
+    ).stdout.strip() == "true"
+
+
+def is_prose(path):
+    """HTML in a repo is usually app source; outside one it is a page written for a person."""
+    suffix = path.suffix.lower()
+    if suffix == ".html":
+        return path.parent.name in VIEWS or not in_work_tree(path)
+    return suffix == ".md" and in_work_tree(path)
+
+
+def requirements(payload):
+    """[(skill, message)] the call needs."""
+    file_path = (payload.get("tool_input") or {}).get("file_path")
+    if payload.get("tool_name") not in {"Write", "Edit", "MultiEdit"} or not file_path:
+        return []
+    path = Path(file_path).expanduser().resolve()
+    needed = [("technical-writing", WRITING_MESSAGE)] if is_prose(path) else []
+    if path.name == "SKILL.md":
+        needed.append(("skill-writing", SKILL_MESSAGE))
+    return needed
+
+
+def transcript(payload):
+    """The transcript of the conversation making the call."""
+    path = Path(payload.get("transcript_path") or "")
+    agent = payload.get("agent_id")
+    # Hooks get the main transcript; a subagent's sits beside it.
+    return path.with_suffix("") / "subagents" / f"agent-{agent}.jsonl" if agent else path
+
+
+def violation(payload):
+    needed = requirements(payload)
+    log = transcript(payload)
+    if not needed or not log.is_file():
+        return None
+    text = log.read_bytes()
+    return next((message for skill, message in needed if not loaded(skill).search(text)), None)
+
+
+def main():
+    try:
+        reason = violation(json.load(sys.stdin))
+    except Exception:  # a broken guard must not stop work
+        return 0
+    if reason:
+        print(reason, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

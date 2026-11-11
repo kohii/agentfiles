@@ -1,0 +1,321 @@
+#!/bin/bash
+#
+# visualize / review-map の HTML を新規作成する。
+# 出力先に共通アセット (viz.css / viz.js) を配置し、雛形と語彙一覧を出す。
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_dir="$(cd "$script_dir/.." && pwd)"
+assets_src="$repo_dir/assets/viz"
+
+kind="visualize"
+title=""
+slug=""
+
+print_parts() {
+    cat <<'EOF'
+使える語彙（assets/viz.css, viz.js）。Tailwind と併用する。
+これは下地であって天井ではない。意味色(.is-*)だけ図をまたいで一貫させ、
+配色・書体・独自 CSS・inline SVG は題材に合わせて足してよい。
+
+  文字     .mono / .eyebrow(小見出し) / .strike(失効) / .ghost(変更していない周辺)
+           .sig + <span class="kw|ty|pr|co|lit">(シグネチャの色分け)
+  ラベル   .chip(丸) / .tag(角・等幅) / .dot(状態の点)
+  面       .card（内側余白つき。詰める・広げるなら Tailwind の p-*） / .note(左罫の注記)
+           .hairline / .grid-bg(方眼)
+           .frame + <span class="frame-label">名前</span> （マシン境界などの囲み）
+  線       .arrow(→、狭幅で↓) / .arrow-down / .pipe(破線) / .v-line
+  色       .is-ok .is-warn .is-bad .is-info .is-mute を上の部品に併記して意味の色を付ける
+           light 前提で書けばよい。dark は viz.css が引き受ける（下の「dark」を参照）
+  開閉     <details><summary>…<span class="chev">›</span></summary> （マーカー除去済み）
+
+  本文     <pre class="viz-markdown">
+- **要点**
+  - 理由・条件・補足
+</pre>
+           内容は行頭から書く（HTML に合わせた字下げは不要）。見出し・表・リンクも使える。
+           コードフェンスは自動でシンタックスハイライトする。```typescript などで言語を指定でき、省略時は自動判定する。
+           ```text はシンタックスハイライトしない。未対応の言語や CDN 読み込み失敗時もコード本文は表示する。
+           pre 内の & / < は &amp; / &lt; にエスケープする。Markdown 内の生 HTML は文字として表示する。
+           判断欄・根拠バッジなどの HTML 部品はブロックの外に置く。
+  図       本文内の ```mermaid コードフェンス、または <pre class="viz-mermaid">flowchart LR …</pre>。
+           Markdown / Mermaid / コードブロックがあるときだけ固定バージョンのライブラリを CDN から読み込む。
+           viz-bundle 後もこの読み込みにはネットワークが必要。失敗時は原文を残す。
+
+  関係     <div class="viz-links">
+             <!-- 箱は grid/flex で自由に置く。結ぶものに data-node を振る -->
+             <div class="card" data-node="ui">ブラウザ</div>
+             <div class="card" data-node="api">API</div>
+             <!-- 線は実座標を測って引かれる。宣言はどこに置いてもよい -->
+             <div class="viz-link" data-from="ui" data-to="api"
+                  data-shape="elbow" data-color="info">POST /jobs</div>
+           </div>
+           data-shape 省略で直線（斜めも引ける）、elbow は直角、curve は曲線。
+           elbow/curve は箱の隙間に面した辺から出て、同じ辺に集まる線は自動で散らす（往復や同方向の複数本は平行に並ぶ）
+           data-dashed で破線、data-both で双方向。
+           ラベルは箱・他のラベル・線を避けて配置する。置けない説明は番号付きで図の下に表示する。
+           番号も置けない場合は data-label-overflow が 1 以上になるので、余白を広げるか図を分割する。
+           線には短い名前を載せ、長い条件や補足は図の外に置く。箱の aria-label は説明欄での名前にも使われる。
+           グリッドの隣り合わせに落ちない関係（斜め・跨ぎ・戻り）はこれで描く
+
+  dark     OS の設定が dark なら自動で反転する。そのために次を守る（他は考えなくてよい）
+           - 色は .is-* か下のトークンで指定する。生の色（#hex / rgb() / color 名）は書かない
+           - Tailwind の色ユーティリティは無彩色（white / black / neutral / gray / zinc /
+             slate / stone）だけ使う。色付きは淡い塗り・罫・濃い文字（bg-emerald-50 / text-rose-700
+             など）だけ読み替えるが、意味の色は .is-* で書く
+           - トークン: --viz-ink(本文) --viz-sub(補助) --viz-faint(さらに薄い)
+             --viz-line / --viz-line-strong(罫) --viz-bg(ページの地)
+             --viz-surface(カード) --viz-surface-2 / -3(控えめな塗り)
+             --viz-ok / -warn / -bad / -info と各 *-bg（意味の色）
+             --viz-invert-bg / --viz-invert-fg（地と反転させるボタン）
+           - 図の中のラベルの抜き文字は --viz-ground（既定はカードの面の色）。
+             カードの外に図を置くなら、図の側で --viz-ground を実際の背景色に上書きする
+
+  差分     <pre class="viz-diff" data-file="path" data-href="URL" data-context="3">
+             unified diff をそのまま貼る。長い文脈行は自動で畳む（data-context="all" で無効）
+
+  ツリー   <pre class="viz-tree">
+             + packages/a/new.ts     +42       足した理由を一言
+             ~ packages/a/edit.ts    +12 -3    何が変わったか
+             - packages/a/gone.ts    -80       消した理由
+             . packages/a/ctx.ts               変更なし（薄く出る。文脈として置く）
+           行頭 + - ~ . が状態、パスの後は2スペース以上区切りで stat と注記。入力順を保つ
+
+  順序図   <div class="viz-seq" data-actors="UI | Command | Document">
+             <div data-from="UI" data-to="Command">execute()</div>
+             <div data-from="Command" data-to="Command">自己呼び出し</div>
+             <div data-from="Command" data-to="UI" data-kind="return">結果（破線）</div>
+             <div data-note="ここでロックを取る" data-color="warn"></div>
+           </div>
+
+  目次     <nav class="viz-toc" data-levels="2">  h2(/h3) から生成。雛形に置いてある
+           縦のレール専用。本文の上に sticky で敷くと画面上部を数百 px 食う
+
+EOF
+    printf '実例: %s\n' "${assets_src/#$HOME/~}/demo.html"
+    printf '検査: viz-check <path>\n共有用の単一 HTML: viz-bundle <path>\n'
+}
+
+usage() {
+    cat <<'EOF'
+usage: viz-new [--kind visualize|review-map] [--title <title>] <slug>
+       viz-new --parts        使える部品の一覧だけを表示する
+
+  <slug>   英語 kebab-case。ファイル名は <YYYYMMDD-HHMM>-<slug>.html
+  --kind   出力先サブディレクトリ（既定: visualize）
+  --title  <title> と h1 に入れる文字列（既定: slug）
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --kind)  kind="${2:-}"; shift 2 ;;
+        --title) title="${2:-}"; shift 2 ;;
+        --parts) print_parts; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+        *)  slug="$1"; shift ;;
+    esac
+done
+
+if [ -z "$slug" ]; then
+    usage >&2
+    exit 1
+fi
+[ -z "$title" ] && title="$slug"
+
+dir="$("$script_dir/agent-workdir" "$kind")"
+
+mkdir -p "$dir/assets"
+cp "$assets_src/viz.css" "$assets_src/viz.js" "$dir/assets/"
+[ "$kind" = "review-map" ] && cp "$assets_src/review.css" "$assets_src/review.js" "$dir/assets/"
+
+path="$dir/$(date +%Y%m%d-%H%M)-$slug.html"
+if [ -e "$path" ]; then
+    path="${path%.html}-2.html"
+fi
+
+if [ "$kind" = "review-map" ]; then
+cat > "$path" <<EOF
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="assets/viz.css">
+<link rel="stylesheet" href="assets/review.css">
+<script src="assets/viz.js" defer></script>
+<script src="assets/review.js" defer></script>
+</head>
+<!-- data-review-key: localStorage のキー（<repo>-pr<N>）。data-review-title: コピーする Markdown の見出し -->
+<body class="bg-neutral-50 text-neutral-900 antialiased" data-review-key="$slug" data-review-title="$title">
+
+<div class="topbar">
+  <div class="mx-auto flex max-w-6xl items-center gap-x-4 px-8 py-2 text-[12.5px]">
+    <span class="font-semibold">$title</span>
+    <span class="text-neutral-500"><!-- stack #A → #B → <strong>#N</strong> --></span>
+    <span class="mono text-neutral-500"><!-- commit --></span>
+    <span class="grow"></span>
+    <span id="progress" class="text-neutral-600"></span>
+    <a class="ql" href="#judgments">判断</a>
+    <a class="ql" href="#conclusion">結論</a>
+  </div>
+</div>
+
+<!-- 節の順は固定。中身のない節は省く -->
+<main class="mx-auto max-w-6xl space-y-12 px-8 py-8">
+
+  <section id="summary">
+    <!-- 目的と要点がつかめる要約にする。分類・ラベル・並べ方は題材に合わせて組み替える -->
+    <div class="card kv" data-anchor="brief">
+      <div class="k">目的</div><div><!-- 何のための変更か。bugfix なら困っている事象 --></div>
+      <div class="k">変更の要点</div><div><pre class="viz-markdown">
+- …
+</pre></div>
+      <div class="k">割り切り</div><!-- 許容する欠陥、扱わない範囲 --><div><ul><li>… → <a class="ql" href="#D1">D1</a></li></ul></div>
+      <div class="k">リンク</div><div class="text-[12.5px] text-neutral-600"><!-- PR / ADR / ファイル数 --></div>
+    </div>
+  </section>
+
+  <section class="space-y-2" id="judgments">
+    <div class="flex items-baseline justify-between">
+      <h2>判断 <span id="progress2" class="text-[12px] font-normal text-neutral-500"></span></h2>
+      <button id="additem" class="text-[11.5px] text-neutral-500 underline decoration-neutral-300">＋ 自分で項目を足す</button>
+    </div>
+    <ul class="jlist card space-y-1 text-[13px]" id="jlist">
+      <li><span class="kind kind-decide">判断</span> <a href="#D1">D1 …</a></li>
+    </ul>
+    <p class="text-[12.5px] text-neutral-600">判断欄は材料の直下にある。根拠が弱い主張と未確認の操作には「裏取り」ボタンがあり、押すとフィードバックに依頼として入る。</p>
+    <details class="text-[12px] text-neutral-500">
+      <summary class="cursor-pointer">裏取り済みで判断不要のもの（N）<span class="chev">›</span></summary>
+      <ul class="mt-2 list-disc space-y-1 pl-5"><li>… <span class="ev" data-lv="2">2</span></li></ul>
+    </details>
+  </section>
+
+  <section class="space-y-2" id="terms">
+    <h2>用語</h2>
+    <div class="card"><dl class="terms">
+      <dt>…</dt><dd>画面上の見え方か、ユーザーの操作で説明する</dd>
+      <dt>…<span class="new">New</span></dt><dd>この変更で入った語</dd>
+    </dl></div>
+    <p class="legend">根拠の数字（<span class="ev" data-lv="1">1</span>〜<span class="ev" data-lv="5">5</span>）: 1 主張のみ / 2 file:line を指した / 3 経路を辿って確かめた / 4 テストを実行した / 5 実機で確かめた</p>
+  </section>
+
+  <section class="space-y-4" id="before">
+    <h2>変更前: <!-- 今はどうなっているか。bugfix ならなぜ問題が起きたか --></h2>
+    <!-- 関係する状態と持ち主（箇条書き。絡み合うなら viz-links や SVG の図）、同じ問題を隣の機能はどう解いているか（表）。解はまだ書かない -->
+  </section>
+
+  <section class="space-y-4" id="behavior">
+    <h2>場合ごとの挙動</h2>
+    <!-- 行は操作。UI がなければ入力や呼び出し側。機能が複数なら機能ごとに分ける -->
+    <div class="overflow-x-auto rounded-lg border border-neutral-200 bg-white">
+      <table class="tb">
+        <thead><tr><th class="w-[27%]">場合</th><th class="w-[22%]">変更前</th><th class="w-[22%]">変更後</th><th>根拠</th></tr></thead>
+        <tbody>
+          <tr class="grp"><td colspan="4">挙動が変わる</td></tr>
+          <tr data-anchor="b1"><td>…</td><td>…</td><td>…</td><td><span class="ev" data-lv="4">4</span> テスト名</td></tr>
+          <tr class="grp"><td colspan="4">変わらない</td></tr><!-- 変わると疑われそうな場合だけ。操作で書けない保証（不変条件）もここに 1 行で -->
+          <tr class="grp"><td colspan="4">未確認（実装者が扱っていない場合）</td></tr><!-- 変更前の列は埋める。空だと、前からあった穴がこの変更で開いた穴に見える -->
+          <tr data-anchor="b9" data-claim="裏取りを頼むときの主張文"><td>…</td><td>…</td><td>？</td><td><span class="ev" data-lv="1">1</span> …</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 挙動に関する判断欄。1 項目 1 ブロック -->
+    <div class="jitem kv" data-jid="D1" data-anchor="D1" id="D1">
+      <div class="k"><span class="kind kind-decide">判断</span></div><div class="jtitle">D1 …（1 行の問い）</div>
+      <div class="k">状況</div><div><ul><li>…</li></ul></div>
+      <div class="k">選択肢</div><div><ul><li>(a) …</li><li>(b) …</li></ul></div>
+      <div class="k">実装者</div><div>…</div>
+      <div class="k">根拠</div><div><span class="ev" data-lv="4">4</span></div>
+      <div class="k"></div>
+      <div class="flex items-center gap-2"><div class="verdict flex gap-1"><button data-v="ok">OK</button><button data-v="fix">直す</button><button data-v="ask">質問</button></div><input class="vnote" placeholder="一言（任意）"></div>
+    </div>
+  </section>
+
+  <section class="space-y-4" id="why">
+    <h2>なぜこの作りか</h2>
+    <div class="card space-y-3" data-anchor="req">
+      <!-- 増えたものは diff から漏れなく列挙する: 状態・分岐・設定・public I/F・依存。各行は「何をするものか」を先に書き、識別子は末尾に添える -->
+      <div class="kv">
+        <div class="k">意図</div><div>…</div>
+        <div class="k">要求</div>
+        <div class="req space-y-1">
+          <label><input type="checkbox" data-req="1" checked><span><strong>要求 1</strong> …</span></label>
+        </div>
+      </div>
+      <p class="text-[12px] text-neutral-500">要求のチェックを外すと、それのために増えたものが下の表で消える。外した要求は「単純化の指示」としてフィードバックに入る</p>
+    </div>
+    <div class="overflow-x-auto rounded-lg border border-neutral-200 bg-white" data-anchor="added">
+      <table class="tb" id="rtable">
+        <thead><tr><th class="w-[36%]">増えたもの</th><th class="w-[8%]">要求</th><th>落とすと</th></tr></thead>
+        <tbody><tr data-req="1"><td>状態: 何を覚えておくためのものか <code>識別子</code></td><td>1</td><td>…</td></tr></tbody>
+      </table>
+    </div>
+    <h3>同じ要求を満たす他の作り</h3>
+    <!-- 現案 / 案 A / 案 B の表: 拾える操作 / 必要な仕組み / 分かれる挙動 / 実装者の判断 -->
+    <!-- 設計に関する判断欄 -->
+  </section>
+
+  <section class="space-y-5" id="code">
+    <h2>コード</h2>
+    <!-- 要所の hunk を viz-diff で。注釈は .nitem。読む順の viz-tree と「読まなくてよい」 -->
+    <div class="nitem kv" data-anchor="N1"><div class="k"><span class="kind kind-note">注釈</span></div><div>…</div></div>
+  </section>
+
+  <section class="space-y-3" id="conclusion">
+    <h2>結論</h2>
+    <div class="card kv">
+      <div class="k">守るもの</div><div>…</div>
+      <div class="k">増えるもの</div><div>N 件 <a class="ql" href="#added">表</a></div>
+      <div class="k">判断</div><div id="csum" class="text-[13px]"></div>
+      <div class="k">裏取り依頼</div><div id="cver" class="text-[13px] text-neutral-600">なし</div>
+      <div class="k">落とす要求</div><div id="creq" class="text-[13px] text-neutral-600">なし</div>
+      <div class="k"></div>
+      <div><button id="copyfb" class="copybtn">フィードバックをコピー</button> <span class="text-[12px] text-neutral-500">引用付き Markdown。実装セッションに貼る</span></div>
+    </div>
+  </section>
+
+</main>
+</body>
+</html>
+EOF
+else
+cat > "$path" <<EOF
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="assets/viz.css">
+<script src="assets/viz.js" defer></script>
+</head>
+<body class="bg-neutral-50 text-neutral-900 antialiased">
+<div class="mx-auto grid max-w-6xl items-start gap-10 px-8 py-10 lg:grid-cols-[minmax(0,1fr)_11rem]">
+<main class="min-w-0 space-y-12">
+
+  <header class="space-y-3">
+    <h1 class="text-2xl font-bold tracking-tight">$title</h1>
+  </header>
+
+  <!-- ここに図解 -->
+
+</main>
+
+<!-- h2 から目次を作る。セクションが少ないなら nav ごと消す -->
+<nav class="viz-toc sticky top-10 hidden lg:block" data-levels="2"></nav>
+</div>
+</body>
+</html>
+EOF
+fi
+
+printf '%s\n\n' "$path"
+
+print_parts

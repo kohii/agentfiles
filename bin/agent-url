@@ -1,0 +1,27 @@
+#!/bin/bash
+#
+# ~/.agent 配下のパスを、リモートの端末から開ける URL にする（agent-serve を tailscale serve で公開したもの）。
+# 公開していないマシンや ~/.agent の外のパスでは何も出さない。
+
+set -euo pipefail
+
+path="${1:-}"
+if [ -z "$path" ] || [ ! -e "$path" ]; then
+    echo "usage: agent-url <path>" >&2
+    exit 1
+fi
+
+# scripts/configure-dev-serve.sh が公開時に書く。tailscale CLI は Sandbox 内で使えないため、ここで引かない
+base_url_file="$HOME/.local/state/agent-serve/base-url"
+[ -f "$base_url_file" ] || exit 0
+root="$(cd "$HOME/.agent" 2>/dev/null && pwd -P)" || exit 0
+
+if [ -d "$path" ]; then
+    abs="$(cd "$path" && pwd -P)/"
+else
+    abs="$(cd "$(dirname "$path")" && pwd -P)/$(basename "$path")"
+fi
+
+case "$abs" in
+    "$root"/*) printf '%s/%s\n' "$(cat "$base_url_file")" "${abs#"$root"/}" ;;
+esac

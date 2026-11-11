@@ -1,0 +1,596 @@
+/*
+ * viz.css — visualize / review-map の共通語彙
+ *
+ * 前提: Tailwind (play CDN) と併用する。Tailwind のクラス名とは衝突させない。
+ * 規約: viz- 接頭辞のクラスだけが viz.js に書き換えられる。他は純 CSS。
+ * 色は Tailwind の neutral / emerald / amber / rose / blue に合わせてある。
+ *
+ * dark mode: 色は必ず下のトークン経由で使う。生成側は light 前提で書けばよく、
+ * OS の設定が dark なら同じ記述のまま反転する（末尾の Tailwind 読み替えも参照）。
+ */
+
+:root {
+  color-scheme: light dark;  /* フォーム部品・スクロールバーを OS の設定に追従させる */
+
+  --viz-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --viz-bg: #fafafa;         /* ページの地 */
+  --viz-surface: #fff;       /* カードなど前に出る面 */
+  --viz-surface-2: #f5f5f5;  /* 面の上の控えめな塗り（コード・見出し行） */
+  --viz-surface-3: #fafafa;  /* 表のヘッダなど、さらに薄い塗り */
+  --viz-ink: #171717;
+  --viz-sub: #737373;
+  --viz-faint: #a3a3a3;
+  --viz-line: #e5e5e5;
+  --viz-line-strong: #d4d4d4;
+  --viz-invert-bg: #262626;  /* 主ボタンなど地と反転させる面 */
+  --viz-invert-fg: #fff;
+  --viz-ok: #047857;
+  --viz-ok-bg: #ecfdf5;
+  --viz-warn: #b45309;
+  --viz-warn-bg: #fffbeb;
+  --viz-bad: #be123c;
+  --viz-bad-bg: #fff1f2;
+  --viz-info: #1d4ed8;
+  --viz-info-bg: #eff6ff;
+  --viz-ground: var(--viz-surface);  /* 図を載せている面の色。ラベルの抜き文字に使う */
+  --viz-kw: #be185d;
+  --viz-ty: #1d4ed8;
+  --viz-pr: #166534;
+  --viz-co: #78716c;
+  --viz-lit: #b45309;
+  --viz-add-bg: #f0fdf4;
+  --viz-add-fg: #14532d;
+  --viz-del-bg: #fef2f2;
+  --viz-del-fg: #7f1d1d;
+}
+
+/* dark は light の反転ではなく別に選んだ組。無彩色は青みに少し寄せ、地 < 面 < 控えめな塗りの順に明るくする。
+   意味色の淡い塗りは、その色を面に混ぜて作る（面の色が変わっても追従する） */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --viz-bg: #1d1f23;
+    --viz-surface: #25282d;
+    --viz-surface-2: #30333a;
+    --viz-surface-3: #2b2e34;
+    --viz-ink: #eceef1;
+    --viz-sub: #b6bbc2;
+    --viz-faint: #8a9099;
+    --viz-line: #383c43;
+    --viz-line-strong: #4b5058;
+    --viz-invert-bg: #eceef1;
+    --viz-invert-fg: #1d1f23;
+    --viz-ok: #4cd4a0;
+    --viz-ok-bg: color-mix(in srgb, var(--viz-ok) 14%, var(--viz-surface));
+    --viz-warn: #f4bf4f;
+    --viz-warn-bg: color-mix(in srgb, var(--viz-warn) 14%, var(--viz-surface));
+    --viz-bad: #fb7f93;
+    --viz-bad-bg: color-mix(in srgb, var(--viz-bad) 14%, var(--viz-surface));
+    --viz-info: #74acff;
+    --viz-info-bg: color-mix(in srgb, var(--viz-info) 14%, var(--viz-surface));
+    --viz-kw: #f58ac4;
+    --viz-ty: #93c5fd;
+    --viz-pr: #86efac;
+    --viz-co: #8b9199;
+    --viz-lit: #fcd34d;
+    --viz-add-bg: color-mix(in srgb, var(--viz-ok) 11%, var(--viz-surface));
+    --viz-add-fg: #bbf7d0;
+    --viz-del-bg: color-mix(in srgb, var(--viz-bad) 11%, var(--viz-surface));
+    --viz-del-fg: #fecdd3;
+  }
+}
+
+/* 生成側が body に色クラスを付けなくても地と文字が成立する */
+html { background: var(--viz-bg); color: var(--viz-ink); }
+
+/* 意味の色。chip / tag / note / card などに付けて色だけを差し替える */
+.is-ok   { --c: var(--viz-ok);    --bg: var(--viz-ok-bg); }
+.is-warn { --c: var(--viz-warn);  --bg: var(--viz-warn-bg); }
+.is-bad  { --c: var(--viz-bad);   --bg: var(--viz-bad-bg); }
+.is-info { --c: var(--viz-info);  --bg: var(--viz-info-bg); }
+.is-mute { --c: var(--viz-sub);   --bg: var(--viz-surface-2); }
+
+/* ---------- Markdown / Mermaid ---------- */
+
+pre.viz-markdown, pre.viz-mermaid { white-space: pre-wrap; overflow-wrap: anywhere; }
+.viz-markdown-body { min-width: 0; line-height: 1.7; overflow-wrap: anywhere; }
+.viz-markdown-body > * + * { margin-top: .75rem; }
+.viz-markdown-body :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.4; }
+.viz-markdown-body h1 { font-size: 1.5rem; }
+.viz-markdown-body h2 { font-size: 1.25rem; }
+.viz-markdown-body h3 { font-size: 1.1rem; }
+.viz-markdown-body ul { list-style: disc; padding-left: 1.4rem; }
+.viz-markdown-body ol { list-style: decimal; padding-left: 1.4rem; }
+.viz-markdown-body ul ul { list-style: circle; }
+.viz-markdown-body li > :is(ul, ol) { margin-top: .2rem; }
+.viz-markdown-body li + li { margin-top: .2rem; }
+.viz-markdown-body a { color: var(--viz-info); text-decoration: underline; }
+.viz-markdown-body blockquote { border-left: 3px solid var(--viz-line-strong); padding-left: 1rem; color: var(--viz-sub); }
+.viz-markdown-body pre { padding: .75rem; background: var(--viz-surface-2); overflow-x: auto; font-family: var(--viz-mono); font-size: .875em; }
+.viz-markdown-body table { display: block; overflow-x: auto; border-collapse: collapse; }
+.viz-markdown-body :is(th, td) { border: 1px solid var(--viz-line); padding: .4rem .6rem; text-align: left; }
+.viz-markdown-body th { background: var(--viz-surface-2); font-weight: 600; }
+.viz-markdown-body hr { border-top: 1px solid var(--viz-line); }
+.viz-mermaid-body { overflow-x: auto; }
+.viz-mermaid-body svg { margin-inline: auto; }
+.viz-render-error { color: var(--viz-warn); font-size: .8rem; }
+
+/* highlight.js によるシンタックスハイライト。背景は pre に任せ、色は両テーマ共通のトークンで指定する。 */
+pre > code.hljs { color: var(--viz-ink); }
+.hljs-comment, .hljs-quote { color: var(--viz-co); }
+.hljs-keyword, .hljs-selector-tag, .hljs-meta { color: var(--viz-kw); }
+.hljs-title, .hljs-type, .hljs-built_in, .hljs-selector-class { color: var(--viz-ty); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute { color: var(--viz-pr); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--viz-lit); }
+.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-selector-id { color: var(--viz-lit); }
+.hljs-deletion { color: var(--viz-bad); }
+.hljs-section, .hljs-strong { font-weight: 600; }
+.hljs-emphasis { font-style: italic; }
+
+/* ---------- 文字 ---------- */
+
+body { font-feature-settings: "palt"; }
+
+.mono { font-family: var(--viz-mono); }
+
+:not(pre) > code {
+  font-family: var(--viz-mono);
+  font-size: 0.875em;
+  background: var(--viz-surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* 見出しの上の小見出し（セクション番号・カテゴリ） */
+.eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--viz-sub);
+}
+
+/* 失効・削除された記述 */
+.strike {
+  text-decoration: line-through;
+  text-decoration-color: var(--viz-bad);
+  text-decoration-thickness: 2px;
+}
+
+/* 変更していない周辺構造。地に沈めて文脈だけ示す */
+.ghost {
+  color: var(--viz-faint);
+  border-color: var(--viz-line-strong) !important;
+  border-style: dashed !important;
+  background: transparent !important;
+}
+
+/* シグネチャ・型定義。span で kw/ty/pr/co/lit を付けて色分けする */
+.sig {
+  font-family: var(--viz-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--viz-ink);
+}
+.sig .kw  { color: var(--viz-kw); }  /* キーワード */
+.sig .ty  { color: var(--viz-ty); }  /* 型 */
+.sig .pr  { color: var(--viz-pr); }  /* 引数・プロパティ */
+.sig .co  { color: var(--viz-co); }  /* コメント */
+.sig .lit { color: var(--viz-lit); }  /* リテラル */
+
+/* ---------- ラベル ---------- */
+
+.chip, .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 1px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--c, var(--viz-sub));
+  background: var(--bg, var(--viz-surface-2));
+  border: 1px solid color-mix(in srgb, var(--c, var(--viz-sub)) 25%, transparent);
+}
+.chip { border-radius: 999px; }
+.tag  { border-radius: 4px; font-family: var(--viz-mono); }
+
+/* 状態を示す点。文字の前に置く */
+.dot {
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+  background: var(--c, var(--viz-sub));
+}
+
+/* ---------- 面 ---------- */
+
+.card {
+  background: var(--viz-surface);
+  border: 1px solid var(--viz-line);
+  border-radius: 0.5rem;
+}
+/* :where で特異度 0。viz.css が Tailwind より後でも p-* が上書きできる。
+   生成側が p-* を付けなくても、本文が枠に張り付かない。 */
+:where(.card) {
+  padding: 1rem;
+}
+/* Tailwind preflight の `ul, ol { padding: 0 }` は :where(.card) より強い。
+   リスト自身が card のとき、枠への張り付きをここで戻す。 */
+ul.card, ol.card {
+  padding: 1rem;
+}
+.card:is(.is-ok, .is-warn, .is-bad, .is-info, .is-mute) {
+  background: var(--bg);
+}
+
+/* 注記。is-warn / is-bad などと併用する */
+.note {
+  border-left: 4px solid var(--c, var(--viz-info));
+  background: var(--bg, var(--viz-info-bg));
+  padding: 0.75rem 1rem;
+  border-radius: 0 0.375rem 0.375rem 0;
+  font-size: 0.875rem;
+  line-height: 1.7;
+}
+
+.hairline { border: 1px solid var(--viz-line); }
+
+/* 境界の囲み。マシン境界・パッケージ境界など「内と外」を示す */
+.frame { position: relative; border: 1px dashed var(--viz-line-strong); border-radius: 0.5rem; }
+.frame > .frame-label {
+  position: absolute;
+  top: 0;
+  left: 0.75rem;
+  transform: translateY(-50%);
+  padding: 0 0.4rem;
+  background: var(--viz-ground);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--c, var(--viz-sub));
+}
+
+/* 方眼。図の下地に敷いて位置関係を読ませる */
+.grid-bg {
+  background-image:
+    linear-gradient(to right, var(--viz-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--viz-line) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* ---------- 線・矢印 ---------- */
+
+/* 要素の間に置く。狭いときは縦向きに倒れる */
+.arrow { display: inline-flex; align-items: center; justify-content: center; color: var(--viz-faint); }
+.arrow::after { content: "→"; font-size: 1.35rem; line-height: 1; }
+.arrow-down::after { content: "↓"; }
+@media (max-width: 767px) {
+  .arrow::after { content: "↓"; }
+}
+
+/* 破線のコネクタ。幅いっぱいに伸ばして使う */
+.pipe {
+  height: 1px;
+  background-image: linear-gradient(to right, var(--viz-line-strong) 50%, transparent 50%);
+  background-size: 8px 1px;
+  background-repeat: repeat-x;
+}
+.v-line { width: 1px; background: var(--viz-line-strong); }
+
+/* ---------- viz-links (viz.js) ---------- */
+
+/* 箱は HTML で自由に置き、関係だけ宣言する。線は実座標を測って引かれる */
+.viz-links { position: relative; }
+.viz-links > .viz-link { display: none; }
+.viz-links-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;   /* svg は置換要素なので inset だけでは伸びない */
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.viz-link-path {
+  fill: none;
+  stroke: var(--c, var(--viz-sub));
+  stroke-width: 1.5;
+}
+.viz-link-path.is-dashed { stroke-dasharray: 5 4; }
+.viz-link-head { fill: var(--c, var(--viz-sub)); }
+.viz-link-label {
+  font-size: 11px;
+  text-anchor: start;
+  fill: var(--c, var(--viz-sub));
+  paint-order: stroke;      /* 下地の色で縁取って線の上でも読めるようにする */
+  stroke: var(--viz-ground);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.viz-links-legend {
+  grid-column: 1 / -1;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--viz-sub);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.viz-links-legend > li { display: flex; gap: .5rem; margin-top: .25rem; }
+.viz-link-key { flex: none; color: var(--c, var(--viz-sub)); font-weight: 600; }
+
+/* ---------- 開閉 ---------- */
+
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+.chev { display: inline-block; transition: transform 0.15s; color: var(--viz-faint); }
+details[open] > summary .chev { transform: rotate(90deg); }
+
+/* ---------- viz-diff (viz.js) ---------- */
+
+/* 生テキストのまま（JS が動かない場合）でも読める体裁にしておく */
+pre.viz-diff, pre.viz-tree {
+  font-family: var(--viz-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+.viz-diff-root {
+  border: 1px solid var(--viz-line);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--viz-surface);
+  font-family: var(--viz-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.viz-diff-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--viz-surface-3);
+  border-bottom: 1px solid var(--viz-line);
+  font-size: 11.5px;
+}
+.viz-diff-head a { color: var(--viz-ink); text-decoration: underline; text-underline-offset: 3px; }
+.viz-diff-stat { margin-left: auto; white-space: nowrap; }
+.viz-diff-stat .add { color: var(--viz-ok); }
+.viz-diff-stat .del { color: var(--viz-bad); }
+
+.viz-diff-body { width: 100%; border-collapse: collapse; }
+.viz-diff-body td { padding: 0 0.5rem; vertical-align: top; }
+.viz-diff-body .viz-ln {
+  width: 1%;
+  text-align: right;
+  color: var(--viz-faint);
+  user-select: none;
+  white-space: nowrap;
+  border-right: 1px solid var(--viz-line);
+}
+.viz-diff-body .viz-code { white-space: pre-wrap; word-break: break-word; }
+.viz-diff-add { background: var(--viz-add-bg); }
+.viz-diff-add .viz-code { color: var(--viz-add-fg); }
+.viz-diff-del { background: var(--viz-del-bg); }
+.viz-diff-del .viz-code { color: var(--viz-del-fg); }
+.viz-diff-hunk td {
+  background: var(--viz-surface-2);
+  color: var(--viz-sub);
+  border-top: 1px solid var(--viz-line);
+  border-bottom: 1px solid var(--viz-line);
+}
+.viz-diff-fold td { background: var(--viz-surface-3); border-block: 1px solid var(--viz-line); }
+.viz-diff-fold button {
+  color: var(--viz-sub);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+  background: none;
+  border: 0;
+  padding: 0.15rem 0;
+  width: 100%;
+  text-align: left;
+}
+.viz-diff-fold button:hover { color: var(--viz-ink); }
+
+/* ---------- viz-tree (viz.js) ---------- */
+
+.viz-tree-root {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: 0 0.9rem;
+  align-items: baseline;
+  font-family: var(--viz-mono);
+  font-size: 12px;
+  line-height: 1.85;
+}
+.viz-tree-row { display: contents; }
+.viz-tree-name { white-space: pre; }
+.viz-tree-name .viz-tree-prefix { color: var(--viz-line-strong); }
+.viz-tree-name .viz-tree-dir { color: var(--viz-sub); }
+.viz-tree-stat { white-space: nowrap; font-size: 11px; }
+.viz-tree-stat .add { color: var(--viz-ok); }
+.viz-tree-stat .del { color: var(--viz-bad); }
+.viz-tree-note { font-family: inherit; font-size: 12px; color: var(--viz-sub); }
+.viz-tree-row.is-add .viz-tree-leaf { color: var(--viz-ok); font-weight: 600; }
+.viz-tree-row.is-del .viz-tree-leaf { color: var(--viz-bad); text-decoration: line-through; }
+.viz-tree-row.is-skip .viz-tree-leaf,
+.viz-tree-row.is-skip .viz-tree-note { color: var(--viz-faint); }
+
+/* ---------- viz-seq (viz.js) ---------- */
+
+.viz-seq-root { font-size: 12px; overflow-x: auto; }
+.viz-seq-actors { display: flex; margin-bottom: 0.5rem; }
+.viz-seq-actor {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 0.35rem 0.25rem;
+  background: var(--viz-surface);
+  border: 1px solid var(--viz-line-strong);
+  border-radius: 0.375rem;
+  margin: 0 0.35rem;
+}
+.viz-seq-body { position: relative; padding: 0.75rem 0; }
+.viz-seq-lifeline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: repeating-linear-gradient(to bottom, var(--viz-line-strong) 0 4px, transparent 4px 8px);
+  transform: translateX(-0.5px);
+}
+.viz-seq-msg { position: relative; height: 30px; }
+.viz-seq-msg .label {
+  position: absolute;
+  top: -1px;
+  transform: translateX(-50%);
+  padding: 0 6px;
+  background: var(--viz-msg-bg, var(--viz-ground));  /* 図の下地の色。カード外に置くなら上書きする */
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--c, var(--viz-ink));
+}
+.viz-seq-msg .line {
+  position: absolute;
+  top: 21px;
+  height: 0;
+  border-top: 1.5px solid var(--c, var(--viz-ink));
+}
+.viz-seq-msg .head {
+  position: absolute;
+  top: 21px;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  transform: translateY(-50%);
+}
+.viz-seq-msg .head.r { border-left: 7px solid var(--c, var(--viz-ink)); }
+.viz-seq-msg .head.l { border-right: 7px solid var(--c, var(--viz-ink)); }
+.viz-seq-msg.is-dashed .line { border-top-style: dashed; }
+.viz-seq-msg.is-self { height: 46px; }
+.viz-seq-msg.is-self .line {
+  height: 14px;
+  border-right: 1.5px solid var(--c, var(--viz-ink));
+  border-bottom: 1.5px solid var(--c, var(--viz-ink));
+  border-radius: 0 4px 4px 0;
+}
+.viz-seq-msg.is-self .label { transform: none; }
+.viz-seq-note {
+  margin: 0.35rem 0;
+  padding: 0.4rem 0.7rem;
+  background: var(--bg, var(--viz-surface-2));
+  border-left: 3px solid var(--c, var(--viz-line-strong));
+  color: var(--viz-sub);
+  font-size: 11.5px;
+}
+
+/* ---------- viz-toc (viz.js) ---------- */
+
+.viz-toc { font-size: 12px; line-height: 1.9; }
+.viz-toc a { display: block; color: var(--viz-sub); text-decoration: none; }
+.viz-toc a:hover { color: var(--viz-ink); }
+.viz-toc a.is-current { color: var(--viz-ink); font-weight: 600; }
+.viz-toc a.lv3 { padding-left: 0.9rem; font-size: 11.5px; }
+
+@media print {
+  .viz-toc { display: none; }
+}
+
+/* ---------- Tailwind の色ユーティリティを dark で読み替える ----------
+ *
+ * 生成側は light 前提のまま bg-white / text-neutral-600 / bg-emerald-50 と書けばよい。
+ * 無彩色: 面と罫は上のトークンに寄せる。文字は面と同じ値にせず、濃淡の順を保ったまま読める明るさに上げる。
+ * 色付き: 文字は同じ色の明るい段、淡い塗りと罫はその色を面に混ぜたものにする。
+ *   中間の濃さの塗り（bg-rose-400 など）は dark でもそのまま見えるので触らない。
+ * :root を前置して特異度を上げ、後から注入される Tailwind の定義に勝たせている。
+ */
+@media (prefers-color-scheme: dark) {
+  :root :is(.bg-white) { background-color: var(--viz-surface); }
+  :root :is(.text-white) { color: var(--viz-surface); }
+  :root :is(.border-white) { border-color: var(--viz-surface); }
+  :root :is(.bg-neutral-50,.bg-gray-50,.bg-zinc-50,.bg-slate-50,.bg-stone-50) { background-color: var(--viz-bg); }
+  :root :is(.text-neutral-50,.text-gray-50,.text-zinc-50,.text-slate-50,.text-stone-50) { color: var(--viz-bg); }
+  :root :is(.border-neutral-50,.border-gray-50,.border-zinc-50,.border-slate-50,.border-stone-50) { border-color: var(--viz-bg); }
+  :root :is(.bg-neutral-100,.bg-gray-100,.bg-zinc-100,.bg-slate-100,.bg-stone-100) { background-color: var(--viz-surface-2); }
+  :root :is(.text-neutral-100,.text-gray-100,.text-zinc-100,.text-slate-100,.text-stone-100) { color: var(--viz-surface-2); }
+  :root :is(.border-neutral-100,.border-gray-100,.border-zinc-100,.border-slate-100,.border-stone-100) { border-color: var(--viz-surface-2); }
+  :root :is(.bg-neutral-200,.bg-gray-200,.bg-zinc-200,.bg-slate-200,.bg-stone-200) { background-color: var(--viz-line); }
+  :root :is(.text-neutral-200,.text-gray-200,.text-zinc-200,.text-slate-200,.text-stone-200) { color: var(--viz-line-strong); }
+  :root :is(.border-neutral-200,.border-gray-200,.border-zinc-200,.border-slate-200,.border-stone-200) { border-color: var(--viz-line); }
+  :root :is(.bg-neutral-300,.bg-gray-300,.bg-zinc-300,.bg-slate-300,.bg-stone-300) { background-color: var(--viz-line-strong); }
+  :root :is(.text-neutral-300,.text-gray-300,.text-zinc-300,.text-slate-300,.text-stone-300) { color: #767c85; }
+  :root :is(.border-neutral-300,.border-gray-300,.border-zinc-300,.border-slate-300,.border-stone-300) { border-color: var(--viz-line-strong); }
+  :root :is(.bg-neutral-400,.bg-gray-400,.bg-zinc-400,.bg-slate-400,.bg-stone-400) { background-color: #5b616a; }
+  :root :is(.text-neutral-400,.text-gray-400,.text-zinc-400,.text-slate-400,.text-stone-400) { color: var(--viz-faint); }
+  :root :is(.border-neutral-400,.border-gray-400,.border-zinc-400,.border-slate-400,.border-stone-400) { border-color: #5b616a; }
+  :root :is(.bg-neutral-500,.bg-gray-500,.bg-zinc-500,.bg-slate-500,.bg-stone-500) { background-color: var(--viz-faint); }
+  :root :is(.text-neutral-500,.text-gray-500,.text-zinc-500,.text-slate-500,.text-stone-500) { color: #a2a8b0; }
+  :root :is(.border-neutral-500,.border-gray-500,.border-zinc-500,.border-slate-500,.border-stone-500) { border-color: var(--viz-faint); }
+  :root :is(.bg-neutral-600,.bg-gray-600,.bg-zinc-600,.bg-slate-600,.bg-stone-600) { background-color: var(--viz-sub); }
+  :root :is(.text-neutral-600,.text-gray-600,.text-zinc-600,.text-slate-600,.text-stone-600) { color: var(--viz-sub); }
+  :root :is(.border-neutral-600,.border-gray-600,.border-zinc-600,.border-slate-600,.border-stone-600) { border-color: var(--viz-sub); }
+  :root :is(.bg-neutral-700,.bg-gray-700,.bg-zinc-700,.bg-slate-700,.bg-stone-700) { background-color: #d3d6db; }
+  :root :is(.text-neutral-700,.text-gray-700,.text-zinc-700,.text-slate-700,.text-stone-700) { color: #d3d6db; }
+  :root :is(.border-neutral-700,.border-gray-700,.border-zinc-700,.border-slate-700,.border-stone-700) { border-color: #d3d6db; }
+  :root :is(.bg-neutral-800,.bg-gray-800,.bg-zinc-800,.bg-slate-800,.bg-stone-800) { background-color: #e0e2e6; }
+  :root :is(.text-neutral-800,.text-gray-800,.text-zinc-800,.text-slate-800,.text-stone-800) { color: #e0e2e6; }
+  :root :is(.border-neutral-800,.border-gray-800,.border-zinc-800,.border-slate-800,.border-stone-800) { border-color: #e0e2e6; }
+  :root :is(.bg-neutral-900,.bg-gray-900,.bg-zinc-900,.bg-slate-900,.bg-stone-900) { background-color: var(--viz-ink); }
+  :root :is(.text-neutral-900,.text-gray-900,.text-zinc-900,.text-slate-900,.text-stone-900) { color: var(--viz-ink); }
+  :root :is(.border-neutral-900,.border-gray-900,.border-zinc-900,.border-slate-900,.border-stone-900) { border-color: var(--viz-ink); }
+  :root :is(.bg-neutral-950,.bg-gray-950,.bg-zinc-950,.bg-slate-950,.bg-stone-950) { background-color: #f3f4f6; }
+  :root :is(.text-neutral-950,.text-gray-950,.text-zinc-950,.text-slate-950,.text-stone-950) { color: #f3f4f6; }
+  :root :is(.border-neutral-950,.border-gray-950,.border-zinc-950,.border-slate-950,.border-stone-950) { border-color: #f3f4f6; }
+  :root :is(.bg-black) { background-color: #f3f4f6; }
+  :root :is(.text-black) { color: #f3f4f6; }
+  :root :is(.border-black) { border-color: #f3f4f6; }
+
+  :root :is(.text-emerald-500,.text-emerald-600) { color: #34d399; } :root :is(.text-emerald-700) { color: #6ee7b7; } :root :is(.text-emerald-800,.text-emerald-900) { color: #a7f3d0; }
+  :root :is(.bg-emerald-50) { background-color: color-mix(in srgb, #34d399 12%, var(--viz-surface)); } :root :is(.bg-emerald-100) { background-color: color-mix(in srgb, #34d399 20%, var(--viz-surface)); }
+  :root :is(.border-emerald-100,.border-emerald-200) { border-color: color-mix(in srgb, #34d399 30%, var(--viz-surface)); } :root :is(.border-emerald-300) { border-color: color-mix(in srgb, #34d399 45%, var(--viz-surface)); }
+  :root :is(.text-green-500,.text-green-600) { color: #4ade80; } :root :is(.text-green-700) { color: #86efac; } :root :is(.text-green-800,.text-green-900) { color: #bbf7d0; }
+  :root :is(.bg-green-50) { background-color: color-mix(in srgb, #4ade80 12%, var(--viz-surface)); } :root :is(.bg-green-100) { background-color: color-mix(in srgb, #4ade80 20%, var(--viz-surface)); }
+  :root :is(.border-green-100,.border-green-200) { border-color: color-mix(in srgb, #4ade80 30%, var(--viz-surface)); } :root :is(.border-green-300) { border-color: color-mix(in srgb, #4ade80 45%, var(--viz-surface)); }
+  :root :is(.text-teal-500,.text-teal-600) { color: #2dd4bf; } :root :is(.text-teal-700) { color: #5eead4; } :root :is(.text-teal-800,.text-teal-900) { color: #99f6e4; }
+  :root :is(.bg-teal-50) { background-color: color-mix(in srgb, #2dd4bf 12%, var(--viz-surface)); } :root :is(.bg-teal-100) { background-color: color-mix(in srgb, #2dd4bf 20%, var(--viz-surface)); }
+  :root :is(.border-teal-100,.border-teal-200) { border-color: color-mix(in srgb, #2dd4bf 30%, var(--viz-surface)); } :root :is(.border-teal-300) { border-color: color-mix(in srgb, #2dd4bf 45%, var(--viz-surface)); }
+  :root :is(.text-amber-500,.text-amber-600) { color: #fbbf24; } :root :is(.text-amber-700) { color: #fcd34d; } :root :is(.text-amber-800,.text-amber-900) { color: #fde68a; }
+  :root :is(.bg-amber-50) { background-color: color-mix(in srgb, #fbbf24 12%, var(--viz-surface)); } :root :is(.bg-amber-100) { background-color: color-mix(in srgb, #fbbf24 20%, var(--viz-surface)); }
+  :root :is(.border-amber-100,.border-amber-200) { border-color: color-mix(in srgb, #fbbf24 30%, var(--viz-surface)); } :root :is(.border-amber-300) { border-color: color-mix(in srgb, #fbbf24 45%, var(--viz-surface)); }
+  :root :is(.text-yellow-500,.text-yellow-600) { color: #facc15; } :root :is(.text-yellow-700) { color: #fde047; } :root :is(.text-yellow-800,.text-yellow-900) { color: #fef08a; }
+  :root :is(.bg-yellow-50) { background-color: color-mix(in srgb, #facc15 12%, var(--viz-surface)); } :root :is(.bg-yellow-100) { background-color: color-mix(in srgb, #facc15 20%, var(--viz-surface)); }
+  :root :is(.border-yellow-100,.border-yellow-200) { border-color: color-mix(in srgb, #facc15 30%, var(--viz-surface)); } :root :is(.border-yellow-300) { border-color: color-mix(in srgb, #facc15 45%, var(--viz-surface)); }
+  :root :is(.text-orange-500,.text-orange-600) { color: #fb923c; } :root :is(.text-orange-700) { color: #fdba74; } :root :is(.text-orange-800,.text-orange-900) { color: #fed7aa; }
+  :root :is(.bg-orange-50) { background-color: color-mix(in srgb, #fb923c 12%, var(--viz-surface)); } :root :is(.bg-orange-100) { background-color: color-mix(in srgb, #fb923c 20%, var(--viz-surface)); }
+  :root :is(.border-orange-100,.border-orange-200) { border-color: color-mix(in srgb, #fb923c 30%, var(--viz-surface)); } :root :is(.border-orange-300) { border-color: color-mix(in srgb, #fb923c 45%, var(--viz-surface)); }
+  :root :is(.text-red-500,.text-red-600) { color: #f87171; } :root :is(.text-red-700) { color: #fca5a5; } :root :is(.text-red-800,.text-red-900) { color: #fecaca; }
+  :root :is(.bg-red-50) { background-color: color-mix(in srgb, #f87171 12%, var(--viz-surface)); } :root :is(.bg-red-100) { background-color: color-mix(in srgb, #f87171 20%, var(--viz-surface)); }
+  :root :is(.border-red-100,.border-red-200) { border-color: color-mix(in srgb, #f87171 30%, var(--viz-surface)); } :root :is(.border-red-300) { border-color: color-mix(in srgb, #f87171 45%, var(--viz-surface)); }
+  :root :is(.text-rose-500,.text-rose-600) { color: #fb7185; } :root :is(.text-rose-700) { color: #fda4af; } :root :is(.text-rose-800,.text-rose-900) { color: #fecdd3; }
+  :root :is(.bg-rose-50) { background-color: color-mix(in srgb, #fb7185 12%, var(--viz-surface)); } :root :is(.bg-rose-100) { background-color: color-mix(in srgb, #fb7185 20%, var(--viz-surface)); }
+  :root :is(.border-rose-100,.border-rose-200) { border-color: color-mix(in srgb, #fb7185 30%, var(--viz-surface)); } :root :is(.border-rose-300) { border-color: color-mix(in srgb, #fb7185 45%, var(--viz-surface)); }
+  :root :is(.text-pink-500,.text-pink-600) { color: #f472b6; } :root :is(.text-pink-700) { color: #f9a8d4; } :root :is(.text-pink-800,.text-pink-900) { color: #fbcfe8; }
+  :root :is(.bg-pink-50) { background-color: color-mix(in srgb, #f472b6 12%, var(--viz-surface)); } :root :is(.bg-pink-100) { background-color: color-mix(in srgb, #f472b6 20%, var(--viz-surface)); }
+  :root :is(.border-pink-100,.border-pink-200) { border-color: color-mix(in srgb, #f472b6 30%, var(--viz-surface)); } :root :is(.border-pink-300) { border-color: color-mix(in srgb, #f472b6 45%, var(--viz-surface)); }
+  :root :is(.text-blue-500,.text-blue-600) { color: #60a5fa; } :root :is(.text-blue-700) { color: #93c5fd; } :root :is(.text-blue-800,.text-blue-900) { color: #bfdbfe; }
+  :root :is(.bg-blue-50) { background-color: color-mix(in srgb, #60a5fa 12%, var(--viz-surface)); } :root :is(.bg-blue-100) { background-color: color-mix(in srgb, #60a5fa 20%, var(--viz-surface)); }
+  :root :is(.border-blue-100,.border-blue-200) { border-color: color-mix(in srgb, #60a5fa 30%, var(--viz-surface)); } :root :is(.border-blue-300) { border-color: color-mix(in srgb, #60a5fa 45%, var(--viz-surface)); }
+  :root :is(.text-sky-500,.text-sky-600) { color: #38bdf8; } :root :is(.text-sky-700) { color: #7dd3fc; } :root :is(.text-sky-800,.text-sky-900) { color: #bae6fd; }
+  :root :is(.bg-sky-50) { background-color: color-mix(in srgb, #38bdf8 12%, var(--viz-surface)); } :root :is(.bg-sky-100) { background-color: color-mix(in srgb, #38bdf8 20%, var(--viz-surface)); }
+  :root :is(.border-sky-100,.border-sky-200) { border-color: color-mix(in srgb, #38bdf8 30%, var(--viz-surface)); } :root :is(.border-sky-300) { border-color: color-mix(in srgb, #38bdf8 45%, var(--viz-surface)); }
+  :root :is(.text-indigo-500,.text-indigo-600) { color: #818cf8; } :root :is(.text-indigo-700) { color: #a5b4fc; } :root :is(.text-indigo-800,.text-indigo-900) { color: #c7d2fe; }
+  :root :is(.bg-indigo-50) { background-color: color-mix(in srgb, #818cf8 12%, var(--viz-surface)); } :root :is(.bg-indigo-100) { background-color: color-mix(in srgb, #818cf8 20%, var(--viz-surface)); }
+  :root :is(.border-indigo-100,.border-indigo-200) { border-color: color-mix(in srgb, #818cf8 30%, var(--viz-surface)); } :root :is(.border-indigo-300) { border-color: color-mix(in srgb, #818cf8 45%, var(--viz-surface)); }
+  :root :is(.text-violet-500,.text-violet-600) { color: #a78bfa; } :root :is(.text-violet-700) { color: #c4b5fd; } :root :is(.text-violet-800,.text-violet-900) { color: #ddd6fe; }
+  :root :is(.bg-violet-50) { background-color: color-mix(in srgb, #a78bfa 12%, var(--viz-surface)); } :root :is(.bg-violet-100) { background-color: color-mix(in srgb, #a78bfa 20%, var(--viz-surface)); }
+  :root :is(.border-violet-100,.border-violet-200) { border-color: color-mix(in srgb, #a78bfa 30%, var(--viz-surface)); } :root :is(.border-violet-300) { border-color: color-mix(in srgb, #a78bfa 45%, var(--viz-surface)); }
+  :root :is(.text-purple-500,.text-purple-600) { color: #c084fc; } :root :is(.text-purple-700) { color: #d8b4fe; } :root :is(.text-purple-800,.text-purple-900) { color: #e9d5ff; }
+  :root :is(.bg-purple-50) { background-color: color-mix(in srgb, #c084fc 12%, var(--viz-surface)); } :root :is(.bg-purple-100) { background-color: color-mix(in srgb, #c084fc 20%, var(--viz-surface)); }
+  :root :is(.border-purple-100,.border-purple-200) { border-color: color-mix(in srgb, #c084fc 30%, var(--viz-surface)); } :root :is(.border-purple-300) { border-color: color-mix(in srgb, #c084fc 45%, var(--viz-surface)); }
+}

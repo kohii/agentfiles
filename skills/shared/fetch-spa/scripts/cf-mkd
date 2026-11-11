@@ -1,0 +1,99 @@
+#!/bin/bash
+
+set -euo pipefail
+
+# API token requires the following permission:
+#   Account > Workers AI > Edit
+#   Account > Browser Rendering > Edit
+# Create at: https://dash.cloudflare.com/profile/api-tokens
+
+usage() {
+    cat >&2 <<USAGE
+Usage: $(basename "$0") [OPTIONS] <url>
+       $(basename "$0") [OPTIONS] --html <html>
+       ... | $(basename "$0") [OPTIONS]
+       $(basename "$0") [OPTIONS]
+
+Convert a URL or HTML to Markdown using Cloudflare Browser Rendering API.
+
+Arguments:
+  <url>           URL to convert
+
+Options:
+  --html <html>   Convert raw HTML instead of a URL
+  -c              Copy result to clipboard instead of stdout
+  -h              Show this help
+
+When no arguments are given and stdin is a terminal, reads HTML from clipboard.
+When stdin is piped, reads HTML from stdin.
+
+Environment:
+  CLOUDFLARE_MARKDOWN_ACCOUNT_ID Cloudflare account ID (required)
+  CLOUDFLARE_WORKER_AI_API_TOKEN Cloudflare API token (required)
+USAGE
+    exit "${1:-1}"
+}
+
+copy_mode=false
+html=""
+url=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -c) copy_mode=true; shift ;;
+        -h|--help) usage 0 ;;
+        --html)
+            [[ $# -lt 2 ]] && { echo "Error: --html requires a value" >&2; exit 1; }
+            html="$2"; shift 2 ;;
+        -*)
+            echo "Error: unknown option: $1" >&2; usage 1 ;;
+        *)
+            url="$1"; shift ;;
+    esac
+done
+
+# Read from clipboard or stdin if no url/html provided
+if [[ -z "$url" && -z "$html" ]]; then
+    if [[ -t 0 ]]; then
+        # Terminal: read HTML from clipboard
+        html=$(swift -e 'import AppKit; if let s = NSPasteboard.general.string(forType: .html) { print(s) }' 2>/dev/null)
+        if [[ -z "$html" ]]; then
+            echo "Error: no HTML found in clipboard" >&2
+            exit 1
+        fi
+    else
+        html=$(cat)
+    fi
+fi
+
+: "${CLOUDFLARE_MARKDOWN_ACCOUNT_ID:?Set CLOUDFLARE_MARKDOWN_ACCOUNT_ID}"
+: "${CLOUDFLARE_WORKER_AI_API_TOKEN:?Set CLOUDFLARE_WORKER_AI_API_TOKEN}"
+
+api_url="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_MARKDOWN_ACCOUNT_ID}/browser-rendering/markdown"
+
+if [[ -n "$url" ]]; then
+    payload=$(jq -nc --arg url "$url" '{url: $url}')
+else
+    payload=$(jq -nc --arg html "$html" '{html: $html}')
+fi
+
+response=$(curl -sf -X POST "$api_url" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer ${CLOUDFLARE_WORKER_AI_API_TOKEN}" \
+    -d "$payload")
+
+success=$(printf '%s' "$response" | jq -r '.success')
+if [[ "$success" != "true" ]]; then
+    echo "Error: API request failed" >&2
+    printf '%s' "$response" | jq . >&2
+    exit 1
+fi
+
+md=$(printf '%s' "$response" | jq -r '.result')
+
+if "$copy_mode"; then
+    printf '%s' "$md" | pbcopy
+    echo "Copied to clipboard." >&2
+else
+    printf '%s\n' "$md"
+fi

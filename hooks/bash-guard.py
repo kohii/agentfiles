@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Claude/Codex PreToolUse guard for accidental workflow violations.
+
+Parse shell syntax without executing it, so quoted text and heredocs are data.
+This does not inspect external scripts or resolve dynamically built commands.
+
+A PR's draft/ready state carries the "verified" claim for the author's own
+repository. Those PRs are created as drafts; `gh pr ready` needs the PR body to
+have a 検証 section and a checkout report whose `対象:` line names the current
+HEAD, and pushing to a ready PR needs it back in draft first. A pull request
+from a fork into another owner's repository (head and base are different
+repositories) skips those checks. The guard
+reminds at those moments; it cannot tell whether a report is true.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+try:
+    from tree_sitter import Language, Parser
+    import tree_sitter_bash
+except ImportError:
+    print(f"Bash guard is not installed. Run: python3 {Path(__file__).with_name('install.py')}", file=sys.stderr)
+    sys.exit(2)
+
+
+PARSER = Parser(Language(tree_sitter_bash.language()))
+ROOT = Path(__file__).resolve().parent.parent
+WORKTREE_MESSAGE = (
+    "ブランチ切り替えは禁止。新規ブランチは git wt-add <branch> [base]、"
+    "既存ブランチは git worktree add <path> <branch> を使う。"
+    "いまの worktree のブランチ名を変えるだけなら git branch -m <branch>。"
+    "ファイルの復元は git restore または git checkout <ref> -- <path> を使う。"
+)
+UNKNOWN_CWD_MESSAGE = "cd 先や -C が変数やコマンド置換で判定できない。ディレクトリを絶対パスで書く。"
+DRAFT_MESSAGE = "PR は --draft で作る。checkout を終えたら gh pr ready で検証済みにする。"
+SECRET_MESSAGE = (
+    "シークレットの値がツールの出力に出るコマンドは禁止。出た値は会話とセッション記録に残り、API にも送られる。"
+    "値は変数・引数・ファイル、または標準入力を読むコマンド（pbcopy、docker login --password-stdin など）に渡すか、"
+    "op run を使う。設定されているかは [ -n \"$VAR\" ] で確かめる。"
+)
+# Matches GITHUB_TOKEN or AWS_SECRET_ACCESS_KEY, not TOKEN_COUNT or AWS_ACCESS_KEY_ID.
+SECRET_NAME = re.compile(
+    r"(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PAT|API_?KEY|PRIVATE_KEY|SECRET_(?:ACCESS_)?KEY|CREDENTIALS?)",
+    re.I,
+)
+GH_VALUED_OPTIONS = {"-R", "--repo", "--hostname"}
+# gh sorts remotes so upstream wins over github over origin when no default is set.
+REMOTE_RANK = {"upstream": 3, "github": 2, "origin": 1}
+
+
+def literal(node):
+    text = node.text.decode()
+    try:
+        words = shlex.split(text)
+        return words[0] if len(words) == 1 else text
+    except ValueError:
+        return text
+
+
+def command_nodes(source):
+    tree = PARSER.parse(source.encode())
+    pending = [tree.root_node]
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(node.named_children))
+        if node.type == "command":
+            yield node
+
+
+def command_words(node):
+    return [literal(c) for i, c in enumerate(node.children)
+            if node.field_name_for_child(i) in {"name", "argument"}]
+
+
+def commands(source):
+    return (command_words(node) for node in command_nodes(source))
+
+
+def unwrap(args):
+    args = list(args)
+    while args:
+        name = Path(args[0]).name
+        if re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", args[0]):
+            args.pop(0)
+        elif name in {"env", "command", "builtin", "exec", "sudo"}:
+            args.pop(0)
+            while args and args[0].startswith("-"):
+                option = args.pop(0)
+                if option in {"-u", "--unset", "-C", "--chdir"} and args:
+                    args.pop(0)
+        else:
+            break
+    return args
+
+
+def subcommand(args, valued):
+    """args from the first non-option word, skipping the values of `valued` options."""
+    args = list(args)
+    while args and args[0].startswith("-"):
+        if args.pop(0) in valued and args:
+            args.pop(0)
+    return args
+
+
+def prints_secret(words):
+    """True when the command writes a credential or the whole environment to stdout."""
+    args = unwrap(words)
+    if not args:
+        return bool(words) and Path(words[0]).name == "env"  # env without a command lists the environment
+    name, args = Path(args[0]).name, args[1:]
+    if {"-h", "--help"} & set(args):
+        return False
+    if name == "gh":
+        args = subcommand(args, GH_VALUED_OPTIONS)
+        return args[:2] == ["auth", "token"] or (
+            args[:2] == ["auth", "status"] and bool({"-t", "--show-token"} & set(args)))
+    if name == "git":
+        args = subcommand(args, {"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+        return args[:2] in (["credential", "fill"], ["credential-osxkeychain", "get"])
+    if name == "gcloud":
+        return "auth" in args and bool({"print-access-token", "print-identity-token"} & set(args))
+    if name == "security":
+        return args[:1] == ["dump-keychain"] or (
+            args[:1] in (["find-generic-password"], ["find-internet-password"]) and bool({"-w", "-g"} & set(args)))
+    if name == "op":
+        to_file = any(a in {"-o", "--out-file"} or a.startswith("--out-file=") for a in args)
+        return (args[:1] in (["read"], ["inject"]) and not to_file) or (
+            args[:2] == ["item", "get"] and "--reveal" in args)
+    if name == "printenv":
+        return not args or any(SECRET_NAME.fullmatch(a) for a in args)
+    return name == "set" and not args
+
+
+def is_echo(node):
+    args = unwrap(command_words(node))
+    return bool(args) and Path(args[0]).name in {"echo", "printf"}
+
+
+def expands_secret(node):
+    """True when an argument expands a secret variable. '$X' is not expanded and ${#X} is only its length."""
+    pending = [c for i, c in enumerate(node.children) if node.field_name_for_child(i) == "argument"]
+    while pending:
+        current = pending.pop()
+        if current.type == "command_substitution":
+            continue
+        if current.type in {"simple_expansion", "expansion"} and not current.text.startswith(b"${#"):
+            name = next((c for c in current.named_children if c.type == "variable_name"), None)
+            if name and SECRET_NAME.fullmatch(name.text.decode()):
+                return True
+        pending.extend(current.named_children)
+    return False
+
+
+def consumes(node):
+    """True when the command reads stdin without writing it back out."""
+    args = unwrap(command_words(node)) if node.type == "command" else []
+    if not args:
+        return False
+    name, args = Path(args[0]).name, args[1:]
+    if name in {"pbcopy", "wc"}:
+        return True
+    if name in {"docker", "podman"}:
+        return args[:1] == ["login"] and "--password-stdin" in args
+    if name == "helm":
+        return args[:2] == ["registry", "login"] and "--password-stdin" in args
+    if name == "gh":
+        args = subcommand(args, GH_VALUED_OPTIONS)
+        return (args[:2] == ["auth", "login"] and "--with-token" in args) or args[:2] == ["secret", "set"]
+    return False
+
+
+def captures_stdout(redirect):
+    """True when a redirect sends stdout to a file or /dev/null rather than the terminal."""
+    found = re.fullmatch(r"(\d*|&)>>?\|?\s*(\S+)", redirect.text.decode())
+    if not found or found.group(1) not in {"", "1", "&"}:
+        return False
+    target = found.group(2)
+    return target == "/dev/null" or not target.startswith(("/dev/", "&"))
+
+
+def enclosing_command(substitution):
+    """The command that receives a command substitution's value, or None when a variable does."""
+    node = substitution.parent
+    while node:
+        if node.type == "variable_assignment":
+            return None
+        if node.type == "command":
+            return node
+        node = node.parent
+    return None
+
+
+def reaches_output(node):
+    """True when the command's stdout reaches the tool output, not a variable, a file or a consumer."""
+    while node.parent:
+        parent = node.parent
+        if parent.type == "command_substitution":
+            outer = enclosing_command(parent)
+            if outer is None or not is_echo(outer):
+                return False
+            node = outer
+            continue
+        if parent.type == "pipeline" and node.next_named_sibling is not None:
+            return not consumes(node.next_named_sibling)
+        if parent.type == "redirected_statement" and any(
+                captures_stdout(r) for r in parent.named_children if r.type == "file_redirect"):
+            return False
+        node = parent
+    return True
+
+
+def leaks_secret(source):
+    return any(
+        (prints_secret(command_words(node)) or (is_echo(node) and expands_secret(node))) and reaches_output(node)
+        for node in command_nodes(source)
+    )
+
+
+def expand(path, cwd):
+    return Path(cwd, os.path.expanduser(os.path.expandvars(path)))
+
+
+def change_dir(path, cwd):
+    """The directory a command runs in, or None when the target cannot be resolved statically."""
+    target = expand(path, cwd) if cwd else None
+    return target if target and target.is_dir() else None
+
+
+def git_command(args, cwd):
+    """Keep Git's global options for alias lookup, including -C and -c."""
+    options = []
+    while args and args[0].startswith("-"):
+        option = args.pop(0)
+        options.append(option)
+        if option in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"} and args:
+            options.append(args.pop(0))
+            if option == "-C":
+                cwd = change_dir(options[-1], cwd)
+    if not args:
+        return args, None, cwd
+    alias = subprocess.run(
+        ["git", *options, "config", "--get", f"alias.{args[0]}"],
+        cwd=cwd, text=True, capture_output=True, timeout=3,
+    )
+    return args, alias.stdout.strip() if alias.returncode == 0 else None, cwd
+
+
+def git_output(cwd, *args):
+    result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True, timeout=3)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def section(text, title):
+    """Body lines of the Markdown section headed `title`."""
+    lines, level = [], None
+    for line in text.splitlines():
+        heading = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
+        if heading and level and len(heading.group(1)) <= level:
+            break
+        if heading and heading.group(2) == title:
+            level = len(heading.group(1))
+        elif level:
+            lines.append(line)
+    return lines if level else None
+
+
+def report_target(body):
+    """The commit on the checkout report's `対象: <SHA>` line, wherever the body puts the report."""
+    found = re.search(r"^\s*(?:[-*]\s+)?対象\s*[:：]\s*`?([0-9a-f]{7,40})\b", body, re.M)
+    return found.group(1) if found else None
+
+
+def checklist():
+    """The checkout skill's checklist, so the reminder carries the questions themselves."""
+    skill = ROOT / "skills/shared/checkout/SKILL.md"
+    lines = section(skill.read_text(), "チェックリスト") if skill.is_file() else None
+    return "\n".join(["", "checkout のチェックリスト:", *(lines or [])]).rstrip()
+
+
+def gh_json(cwd, *args):
+    """gh's JSON output, or None when gh cannot answer (offline, no auth, no PR)."""
+    try:
+        result = subprocess.run(["gh", *args], cwd=cwd, text=True, capture_output=True, timeout=10)
+        return json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def open_pr(cwd):
+    """{"number": N, "isDraft": bool, "isCrossRepository": bool} for the current branch's open PR, else None.
+
+    When gh cannot answer, the push itself will fail too.
+    """
+    branch = git_output(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    prs = gh_json(cwd, "pr", "list", "--head", branch, "--state", "open",
+                  "--json", "number,isDraft,isCrossRepository", "--limit", "1") if branch else None
+    return prs[0] if prs else None
+
+
+def github_slug(url):
+    """`owner/repo` from a GitHub remote URL or `owner/repo` slug, else None."""
+    text = re.sub(r"\.git$", "", url.strip().rstrip("/"))
+    if re.fullmatch(r"[^/\s:]+/[^/\s:]+", text):
+        return text
+    found = re.search(r"[:/]([^/:]+)/([^/]+)$", text)
+    if not found:
+        return None
+    owner, name = found.group(1), found.group(2)
+    if owner in {"http", "https", "ssh", "git"}:
+        return None
+    return f"{owner}/{name}"
+
+
+def remote_slugs(cwd):
+    """GitHub `owner/repo` for each remote, in `git remote -v` order."""
+    text = git_output(cwd, "remote", "-v")
+    slugs = {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) < 2 or parts[0] in slugs:
+            continue
+        slug = github_slug(parts[1])
+        if slug:
+            slugs[parts[0]] = slug
+    return slugs
+
+
+def base_repo_slug(cwd, explicit):
+    """The repository `gh pr create` opens the PR on, in non-interactive gh's order.
+
+    `--repo` wins, then `remote.<name>.gh-resolved`, then the highest-priority
+    remote (upstream, github, origin). None when no GitHub remote can be read.
+    """
+    if explicit:
+        return github_slug(explicit)
+    slugs = remote_slugs(cwd)
+    if not slugs:
+        return None
+    resolved = git_output(cwd, "config", "--local", "--get-regexp", r"^remote\..*\.gh-resolved$") or ""
+    chosen = {}
+    for line in resolved.splitlines():
+        found = re.match(r"remote\.(.+)\.gh-resolved\s+(\S+)$", line)
+        if found:
+            chosen[found.group(1)] = found.group(2)
+    for name in sorted(slugs, key=lambda remote: -REMOTE_RANK.get(remote, 0)):
+        value = chosen.get(name)
+        if not value:
+            continue
+        if value == "base":
+            return slugs[name]
+        return github_slug(value) or value
+    return slugs[sorted(slugs, key=lambda remote: -REMOTE_RANK.get(remote, 0))[0]]
+
+
+def head_repo_slug(cwd):
+    """The repository the current branch is pushed to: its upstream remote, else origin."""
+    slugs = remote_slugs(cwd)
+    branch = git_output(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if branch:
+        tracking = git_output(cwd, "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}")
+        remote = tracking.split("/", 1)[0] if tracking and "/" in tracking else None
+        if remote in slugs:
+            return slugs[remote]
+    if "origin" in slugs:
+        return slugs["origin"]
+    if len(slugs) == 1:
+        return next(iter(slugs.values()))
+    return None
+
+
+def create_is_cross_repository(cwd, explicit):
+    """True when `gh pr create` would open a PR on a repository other than the head's.
+
+    False when they are the same repository, or when the remotes cannot be read
+    (the draft requirement stays).
+    """
+    base, head = base_repo_slug(cwd, explicit), head_repo_slug(cwd)
+    return bool(base and head and base.lower() != head.lower())
+
+
+def flagged(args, *names):
+    """The value of the first `--name value` or `--name=value` in args."""
+    for index, arg in enumerate(args):
+        for name in names:
+            if arg == name and index + 1 < len(args):
+                return args[index + 1]
+            prefix = name + "="
+            if arg.startswith(prefix):
+                return arg[len(prefix):]
+    return None
+
+
+def ready_violation(cwd, selector):
+    """`gh pr ready` claims HEAD is verified: the PR body must show it was.
+
+    The body needs a 検証 section for readers and a checkout report whose
+    `対象:` line names HEAD. A cross-repository PR is one opened from a fork into
+    another owner's repository. That PR body follows the upstream, so neither is required.
+    """
+    pr = gh_json(cwd, "pr", "view", *selector, "--json", "body,isCrossRepository")
+    if pr is None:
+        return None  # gh pr ready itself will report why.
+    if pr.get("isCrossRepository"):
+        return None
+    if section(pr["body"], "検証") is None:
+        return (
+            "ready は検証済みの宣言。checkout skill を実行し、PR 本文に「## 検証」節と、"
+            "報告を入れた作業記録を書いてから ready にする（書式は pr-rule skill）。" + checklist()
+        )
+    head = git_output(cwd, "rev-parse", "HEAD") or ""
+    target = report_target(pr["body"])
+    if not target:
+        return (
+            f"PR 本文の作業記録に `対象: <HEAD の SHA>` の行が無い（{cwd} の HEAD は {head[:10]}）。"
+            "この hook は gh pr ready の実行前に GitHub 上の本文を読むので、本文の更新は ready より先に別のコマンドで済ませる。"
+            + checklist()
+        )
+    if git_output(cwd, "rev-parse", "--verify", f"{target}^{{commit}}") != head:
+        return (
+            f"作業記録の対象 ({target}) が {cwd} の HEAD ({head[:10]}) と違う。"
+            "差分の影響を受ける確認をやり直し、PR 本文の対象を HEAD に更新してから ready にする。"
+            "別の worktree で検証したなら、コマンドの先頭で `cd <worktree> &&` する"
+            "（Codex の exec_command の workdir は hook に渡らない）。" + checklist()
+        )
+    return None
+
+
+def violation(source, cwd, depth=0):
+    if depth > 8:
+        return None
+    if leaks_secret(source):
+        return SECRET_MESSAGE
+    for words in commands(source):
+        args = unwrap(words)
+        if not args:
+            continue
+        name, args = Path(args[0]).name, args[1:]
+        if name == "cd" and args:
+            cwd = change_dir(args[0], cwd)
+            continue
+        if name in {"bash", "sh", "zsh"}:
+            for i, option in enumerate(args[:-1]):
+                if re.fullmatch(r"-[^-]*c[^-]*", option):
+                    reason = violation(args[i + 1], cwd, depth + 1)
+                    if reason:
+                        return reason
+                    break
+        if name == "git-branch-all":
+            return WORKTREE_MESSAGE
+        if name == "git":
+            args, alias, git_cwd = git_command(args, cwd)
+            if not args:
+                continue
+            if args[0] == "switch":
+                return WORKTREE_MESSAGE
+            if args[0] == "checkout":
+                before_paths = args[1:args.index("--")] if "--" in args else args[1:]
+                changes_branch = any(
+                    a in {"--detach", "--orphan"} or a.startswith(("-b", "-B", "--orphan="))
+                    for a in before_paths
+                )
+                # --ours/--theirs only take paths, so they cannot switch branches.
+                names_paths = "--" in args or {"--ours", "--theirs"} & set(before_paths)
+                if not names_paths or changes_branch:
+                    return WORKTREE_MESSAGE
+            if args[0] == "push" and not {"-d", "--delete"} & set(args):
+                if git_cwd is None:
+                    return UNKNOWN_CWD_MESSAGE
+                pr = open_pr(git_cwd)
+                if pr and not pr["isDraft"] and not pr.get("isCrossRepository"):
+                    return (
+                        f"PR #{pr['number']} は ready（検証済み）。push する前に gh pr ready --undo で"
+                        " draft に戻す。差分の影響を受ける確認をやり直したら gh pr ready。"
+                    )
+            if alias:
+                expanded = alias[1:] if alias.startswith("!") else "git " + alias
+                reason = violation(expanded + " " + shlex.join(args[1:]), cwd, depth + 1)
+                if reason:
+                    return reason
+        if name != "gh":
+            continue
+        # gh's global repository/hostname flags can precede the subcommand.
+        repo_flag = None
+        while args and args[0].startswith("-"):
+            option = args.pop(0)
+            if option in {"-R", "--repo"} and args:
+                repo_flag = args.pop(0)
+            elif option.startswith("--repo="):
+                repo_flag = option.split("=", 1)[1]
+            elif option == "--hostname" and args:
+                args.pop(0)
+        if {"-h", "--help"} & set(args):
+            continue
+        if args[:2] == ["pr", "checkout"] or (
+            args[:1] == ["stack"] and len(args) > 1
+            and args[1] in {"init", "add", "checkout", "rebase"}
+        ):
+            return WORKTREE_MESSAGE
+        rest = args[2:]
+        if args[:2] == ["pr", "create"]:
+            if not any(a in {"--body-file", "-F"} or a.startswith("--body-file=") for a in rest):
+                return "PR 本文はファイルに書き、--body-file で渡す。"
+            if "--draft" not in rest and "-d" not in rest:
+                if cwd is None:
+                    return UNKNOWN_CWD_MESSAGE
+                target = flagged(rest, "--repo", "-R") or repo_flag
+                if not create_is_cross_repository(cwd, target):
+                    return DRAFT_MESSAGE
+        if args[:2] == ["pr", "ready"] and "--undo" not in rest:
+            if cwd is None:
+                return UNKNOWN_CWD_MESSAGE
+            reason = ready_violation(cwd, [a for a in rest if not a.startswith("-")][:1])
+            if reason:
+                return reason
+    return None
+
+
+def main():
+    if sys.argv[1:] == ["--check-install"]:
+        return 0
+    payload = json.load(sys.stdin)
+    source = payload.get("tool_input", {}).get("command", "")
+    reason = violation(source, payload.get("cwd") or os.getcwd())
+    if reason:
+        print(reason, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

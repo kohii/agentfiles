@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>viz.css / viz.js デモ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="viz.css">
+<script src="viz.js" defer></script>
+</head>
+<body class="bg-neutral-50 text-neutral-900 antialiased">
+<div class="mx-auto max-w-6xl px-8 py-10 grid grid-cols-[1fr_10rem] gap-10 items-start">
+<main class="space-y-12 min-w-0">
+
+  <header class="space-y-2">
+    <p class="eyebrow">assets/viz</p>
+    <h1 class="text-2xl font-bold tracking-tight">viz.css / viz.js デモ</h1>
+    <p class="text-sm text-neutral-600">部品の書式と見た目の見本帳。アセットを直したらここで崩れを見る。</p>
+  </header>
+
+  <section class="space-y-4" id="markdown-example">
+    <h2 class="text-lg font-semibold">Markdown と Mermaid</h2>
+    <div class="card">
+<pre class="viz-markdown">
+### レビューの説明を短く書く
+
+- **本文**は Markdown で記述する
+  - 理由や条件を子の箇条書きにまとめる
+  - `HTML` の判断ボタンと併用できる
+- **図**は Mermaid のコードブロックで記述する
+
+| 書くもの | 使う部品 |
+| --- | --- |
+| 要約・説明 | Markdown |
+| 処理の流れ | Mermaid |
+| 判断ボタン | HTML |
+
+```typescript
+// 言語を指定したコードは自動でシンタックスハイライトする
+const label: string = "レビュー";
+function summarize(count: number): string {
+  return `${label}: ${count + 1} 件`;
+}
+```
+
+言語名を省略すると自動判定する。
+
+```
+def greet(name):
+    return f"Hello, {name}!"
+```
+
+```text
+シンタックスハイライトしないテキスト
+```
+
+```mermaid
+flowchart LR
+  A[変更を読む] --> B{判断できる?}
+  B -->|はい| C[フィードバック]
+  B -->|いいえ| D[裏取りを頼む]
+  D --> A
+```
+
+&lt;div&gt; などのタグも、コードとしてそのまま説明できる。
+</pre>
+    </div>
+    <details class="card">
+      <summary>単独の Mermaid ブロック <span class="chev">›</span></summary>
+<pre class="viz-mermaid">
+sequenceDiagram
+  participant A as 実装者
+  participant B as レビュアー
+  A->>B: 変更と判断材料
+  B-->>A: 判断とコメント
+</pre>
+    </details>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">ラベルと注記</h2>
+    <div class="card p-5 space-y-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="chip is-ok">成立</span>
+        <span class="chip is-warn">条件付き</span>
+        <span class="chip is-bad">壊れている</span>
+        <span class="chip is-info">情報</span>
+        <span class="chip is-mute">対象外</span>
+        <span class="tag is-info">packages/core</span>
+        <span class="text-sm"><span class="dot is-ok"></span> 静的テストが書ける</span>
+        <span class="text-sm"><span class="dot is-bad"></span> 書けない</span>
+      </div>
+      <p class="text-sm">インラインコードは <code>quoteIdentifier(name)</code>、<span class="strike">この規則は廃止</span>。</p>
+      <div class="note is-warn"><strong>境界上の例外:</strong> deadline と正常終了が競合したら、成功を優先する。</div>
+      <div class="note is-bad">ユーザー設定が既定に勝てない。</div>
+      <div class="sig">
+<span class="kw">interface</span> <span class="ty">Resolver</span> {
+  <span class="pr">resolve</span>(<span class="pr">chord</span>: <span class="ty">Chord</span>): <span class="ty">Binding</span> | <span class="lit">null</span>  <span class="co">// 勝者を1つ返す</span>
+}
+      </div>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">本文のある箱</h2>
+    <div class="grid gap-4 md:grid-cols-3">
+      <div class="card is-info">
+        <p class="eyebrow">Why</p>
+        <p class="mt-2 text-sm leading-6">deadline と正常終了が競合しても、成功を優先したい。</p>
+      </div>
+      <div class="card is-ok">
+        <p class="eyebrow">挙動の変化</p>
+        <p class="mt-2 text-sm leading-6">timeout 後も auto-commit は続ける。殺す対象は git 子プロセスだけ。</p>
+      </div>
+      <div class="card is-warn">
+        <p class="eyebrow">主なリスク</p>
+        <p class="mt-2 text-sm leading-6">process group を取れない環境では、子が残る。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">線・面</h2>
+    <div class="card p-5">
+      <div class="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-3">
+        <div class="card p-3 text-center text-sm">fetch</div>
+        <div class="arrow"></div>
+        <div class="card p-3 text-center text-sm">classify</div>
+        <div class="arrow"></div>
+        <div class="card p-3 text-center text-sm ghost">push（今回は変更なし）</div>
+      </div>
+      <div class="pipe my-5"></div>
+      <div class="grid-bg hairline rounded p-6 text-sm text-neutral-500">方眼の上に置くと位置関係が読める</div>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">関係と境界</h2>
+    <div class="card p-6">
+      <div class="viz-links grid grid-cols-3 gap-x-16 gap-y-14 items-center">
+        <div class="card p-3 text-center text-sm" data-node="ui">ブラウザ</div>
+        <div class="frame p-5 row-span-2 self-stretch flex flex-col justify-center gap-6">
+          <span class="frame-label is-info">サーバ</span>
+          <div class="card p-3 text-center text-sm" data-node="api">API</div>
+          <div class="card p-3 text-center text-sm" data-node="worker">Worker</div>
+        </div>
+        <div class="card p-3 text-center text-sm ghost" data-node="db">DB（変更なし）</div>
+        <div class="card p-3 text-center text-sm" data-node="queue">Queue</div>
+        <div class="card p-3 text-center text-sm" data-node="mail">送信基盤</div>
+
+        <div class="viz-link" data-from="ui" data-to="api" data-color="info">POST /jobs</div>
+        <div class="viz-link" data-from="api" data-to="queue" data-shape="elbow">enqueue</div>
+        <div class="viz-link" data-from="queue" data-to="worker" data-shape="curve">取り出す</div>
+        <div class="viz-link" data-from="worker" data-to="db" data-shape="elbow" data-dashed>状態を書く</div>
+        <div class="viz-link" data-from="worker" data-to="mail" data-color="warn">失敗すると滞留</div>
+      </div>
+      <p class="mt-6 text-xs text-neutral-500">
+        箱は grid で置き、線は data-node の実座標から引く。斜め・跨ぎ・戻りも描ける。
+      </p>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">差分</h2>
+    <pre class="viz-diff" data-file="internal/gitcmd/gitcmd.go" data-href="https://example.com/diff" data-context="2">
+@@ -68,10 +68,18 @@ func Fetch(ctx context.Context, remote string) error {
+ func Fetch(ctx context.Context, remote string) error {
+ 	cmd := exec.CommandContext(ctx, "git", "fetch", remote)
+-	cmd.SysProcAttr = &syscall.SysProcAttr{}
+-	return cmd.Run()
++	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
++	if err := cmd.Start(); err != nil {
++		return err
++	}
++	return waitOrTerminate(ctx, cmd)
+ }
+
+ // 以下は文脈行。長く続くと畳まれる。
+ // aaa
+ // bbb
+ // ccc
+ // ddd
+ func other() {}
+</pre>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">ツリー</h2>
+    <div class="card p-5">
+      <pre class="viz-tree">
+~ internal/gitcmd/gitcmd.go        +84 -12   process group を作って TERM→KILL で畳む
++ internal/gitcmd/wait.go          +61       deadline と終了の競合をここに閉じ込めた
+~ internal/daemon/watch.go         +23 -9    timeout 後も auto-commit は続ける
++ internal/config/timeout.go       +38       remote_timeout の解決と検証
+- internal/daemon/killer.go        -74       wait.go に吸収して消えた
+. internal/daemon/loop.go                    変更なし。呼び出し元として文脈だけ
+</pre>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">順序図</h2>
+    <div class="card p-5">
+      <div class="viz-seq" data-actors="UI | Command | Document | Disk">
+        <div data-from="UI" data-to="Command">saveAs() を実行</div>
+        <div data-from="Command" data-to="Command">保存先を検証</div>
+        <div data-note="ここから 1 トランザクション。途中で失敗したら元に戻す" data-color="warn"></div>
+        <div data-from="Command" data-to="Document">スナップショットを取る</div>
+        <div data-from="Document" data-to="Disk" data-color="info">書き出し</div>
+        <div data-from="Disk" data-to="Command" data-kind="return">結果</div>
+        <div data-from="Command" data-to="UI" data-kind="return" data-color="ok">完了を通知</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">開閉</h2>
+    <details class="card p-4">
+      <summary class="text-sm font-semibold"><span class="chev">›</span> 長い注釈はここに畳む</summary>
+      <p class="mt-3 text-sm text-neutral-600">図の本体を軽く保ったまま、必要な人だけ詳細を辿れるようにする。</p>
+    </details>
+  </section>
+
+</main>
+
+<nav class="viz-toc sticky top-10" data-levels="2"></nav>
+</div>
+</body>
+</html>

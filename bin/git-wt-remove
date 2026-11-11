@@ -1,0 +1,38 @@
+#!/bin/bash
+# Remove the worktree of a branch (see git-wt-path) together with the local branch.
+# Usage: git wt-remove [-f|--force] <branch-name>
+#
+#   -f, --force   Remove even when the worktree has modified or untracked files
+set -euo pipefail
+
+force=""
+if [ "${1:-}" = "-f" ] || [ "${1:-}" = "--force" ]; then
+    force="--force"
+    shift
+fi
+
+branch_name="${1:-}"
+if [ -z "$branch_name" ]; then
+    echo "Usage: git wt-remove [-f|--force] <branch-name>" >&2
+    exit 2
+fi
+
+worktree_dir=$("$(dirname "$0")/git-wt-path" "$branch_name")
+main_worktree=$("$(dirname "$0")/git-wt-path" --main)
+cwd=$(pwd -P 2>/dev/null || true)
+
+# Removing the worktree we are standing in takes the cwd, and with it the per-worktree
+# gitdir that GIT_DIR points at when git runs us through an alias. Both are gone before
+# `git branch -D` runs, so move to the main worktree and let git rediscover the repo.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_PREFIX GIT_INDEX_FILE
+cd "$main_worktree"
+
+git worktree remove $force "$worktree_dir"
+git branch -D "$branch_name"
+echo "Removed worktree: $worktree_dir"
+
+case "$cwd" in
+    "$worktree_dir" | "$worktree_dir"/*)
+        echo "Your shell is still in the removed directory. Run: cd $main_worktree" >&2
+        ;;
+esac

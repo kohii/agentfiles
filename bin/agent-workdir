@@ -1,0 +1,22 @@
+#!/bin/bash
+
+set -euo pipefail
+
+subdir="${1:-}"
+
+# ~/.agent を編集禁止にしているリポジトリは AGENT_WORKDIR で置き場所を指定する（絶対パス推奨）
+base="${AGENT_WORKDIR:-}"
+if [ -z "$base" ]; then
+    repo_name=""
+    if remote_url=$(git remote get-url origin 2>/dev/null); then
+        repo_name=$(basename "${remote_url%.git}")
+    fi
+    [ -z "$repo_name" ] && repo_name=$(basename "$PWD")
+    base="$HOME/.agent/$repo_name"
+fi
+
+target="$base"
+[ -n "$subdir" ] && target="$target/$subdir"
+
+mkdir -p "$target"
+printf '%s\n' "$target"

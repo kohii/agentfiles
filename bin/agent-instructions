@@ -1,0 +1,104 @@
+#!/bin/bash
+# 常時読まれる指示（CLAUDE.md / AGENTS.md）を 1 つの生成元からハーネスごとに作る。
+# 生成元は instructions/source.md。H1 行がセクションの切り替えで、`# <harness> [<harness>...]` から下は
+# 列挙したハーネスだけに入り、`# common` から下は全ハーネスに戻る。最初の H1 より前も共通。
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_dir="$(cd "$script_dir/.." && pwd)"
+source_file="$repo_dir/instructions/source.md"
+
+harnesses=(claude codex cursor claude-cloud)
+target_of() {
+    case "$1" in
+        claude|codex|cursor|claude-cloud) echo "$repo_dir/instructions/$1.md" ;;
+        *) echo "unknown harness: $1" >&2; return 2 ;;
+    esac
+}
+
+usage() {
+    cat >&2 <<USAGE
+Usage: agent-instructions edit [<harness>]   生成元を \$EDITOR で開き、閉じたら render する
+       agent-instructions render             全ハーネス分の指示ファイルを生成する
+       agent-instructions check              生成物が生成元と一致するか検査する
+       agent-instructions path               生成元のパスを出力する
+harness: ${harnesses[*]}
+USAGE
+    exit 2
+}
+
+validate_sections() {
+    local unknown
+    unknown=$(sed -n 's/^# //p' "$source_file" | tr ' ' '\n' | grep -vx -e common "${harnesses[@]/#/-e}" || true)
+    if [[ -n "$unknown" ]]; then
+        echo "instructions/source.md に未知のセクションがある: $unknown" >&2
+        return 1
+    fi
+}
+
+# 共通本文 + 指定ハーネスのセクションを出力する。H1 行は落とし、連続する空行は 1 行に、末尾の空行は消す。
+render_one() {
+    awk -v h="$1" '
+        /^# / { sec = substr($0, 3); if (sec == "common") sec = ""; next }
+        !(sec == "" || index(" " sec " ", " " h " ")) { next }
+        /^$/ { pending = 1; next }
+        { if (pending) print ""; pending = 0; print }
+    ' "$source_file"
+}
+
+render_all() {
+    validate_sections
+    local h target tmp
+    for h in "${harnesses[@]}"; do
+        target=$(target_of "$h")
+        tmp=$(mktemp)
+        render_one "$h" > "$tmp"
+        if cmp -s "$tmp" "$target"; then
+            rm -f "$tmp"
+            continue
+        fi
+        mv "$tmp" "$target"
+        echo "rendered: ${target#"$repo_dir"/}"
+    done
+}
+
+check_all() {
+    validate_sections
+    local h target status=0
+    for h in "${harnesses[@]}"; do
+        target=$(target_of "$h")
+        if ! diff -u "$target" <(render_one "$h") >/dev/null; then
+            echo "生成元と一致しない: ${target#"$repo_dir"/}（agent-instructions render で更新する）" >&2
+            status=1
+        fi
+    done
+    [[ $status -eq 0 ]] && echo "agent-instructions: 生成物は生成元と一致"
+    return $status
+}
+
+edit_source() {
+    local editor_args=()
+    if [[ $# -ge 1 ]]; then
+        target_of "$1" >/dev/null
+        local line
+        # そのハーネスだけのセクションを優先し、無ければ名前を含む最初のセクションに飛ぶ
+        line=$( { grep -nx "# $1" "$source_file"; grep -nE "^# (.* )?$1( |\$)" "$source_file"; } | head -1 | cut -d: -f1 || true)
+        [[ -n "$line" ]] && editor_args+=("+$line")
+    fi
+    # macOS の bash 3.2 は set -u 下で空配列の展開をエラーにする
+    ${EDITOR:-vim} ${editor_args[@]+"${editor_args[@]}"} "$source_file"
+    render_all
+    local h targets=()
+    for h in "${harnesses[@]}"; do
+        targets+=("$(target_of "$h")")
+    done
+    git -C "$repo_dir" --no-pager diff --stat -- "$source_file" "${targets[@]}"
+}
+
+case "${1:-}" in
+    edit) shift; edit_source "$@" ;;
+    render) render_all ;;
+    check) check_all ;;
+    path) echo "$source_file" ;;
+    *) usage ;;
+esac

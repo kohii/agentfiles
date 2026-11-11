@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>viz link label regression cases</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 20px; font: 14px/1.45 system-ui, sans-serif; }
+    main { display: grid; gap: 18px; }
+    .case { min-width: 0; }
+    .case h2 { margin: 0 0 6px; font-size: 14px; }
+    .viz-links { border: 1px solid #aaa; background: var(--viz-surface); }
+    .node { display: grid; place-items: center; min-width: 72px; min-height: 38px; padding: 6px; border: 1px solid var(--viz-line-strong); background: var(--viz-surface-2); text-align: center; }
+    #short { display: grid; width: 680px; height: 130px; grid-template-columns: 110px 1fr 110px; align-items: center; gap: 20px; padding: 10px; }
+    #long { display: grid; width: 900px; height: 130px; grid-template-columns: 130px 1fr 130px; align-items: center; gap: 20px; padding: 10px; }
+    #dense { display: grid; width: 520px; height: 310px; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); align-items: center; justify-items: center; gap: 8px; padding: 8px; }
+    #dense .node { width: 96px; height: 44px; }
+    #narrow { display: grid; width: min(740px, 100%); height: 220px; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); align-items: center; justify-items: center; gap: 12px; padding: 10px; }
+    #narrow .node { width: 112px; }
+    #overflow { position: relative; width: 22px; height: 22px; overflow: visible; }
+    #overflow .node { position: absolute; width: 8px; min-width: 0; height: 8px; min-height: 0; padding: 0; overflow: hidden; font-size: 0; }
+    #overflow [data-node="one"] { left: 0; top: 0; }
+    #overflow [data-node="two"] { left: 12px; top: 0; }
+    #overflow [data-node="three"] { left: 6px; top: 12px; }
+    @media (max-width: 520px) {
+      #narrow { height: 300px; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(3, 1fr); gap: 4px; padding: 4px; }
+      #narrow .node { width: 124px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="case">
+      <h2>Ordinary short label</h2>
+      <div id="short" class="viz-links">
+        <div class="node" data-node="browser">Browser</div>
+        <div></div>
+        <div class="node" data-node="api">API</div>
+        <div class="viz-link" data-from="browser" data-to="api">sends request</div>
+      </div>
+    </section>
+
+    <section class="case">
+      <h2>Long label</h2>
+      <div id="long" class="viz-links">
+        <div class="node" data-node="client">Desktop client</div>
+        <div></div>
+        <div class="node" data-node="server">Remote service</div>
+        <div class="viz-link" data-from="client" data-to="server">この接続は入力を検証し、所有者を確認してから全レコードを順番に送信し、各行の処理結果を収集したうえで、失敗した行だけを安全に再試行できるように状態を保存します。また結果が完全に記録されるまで処理を終了せず、呼び出し元へ最終状態と必要な追加情報をまとめて返します。</div>
+      </div>
+    </section>
+
+    <section class="case">
+      <h2>Dense graph, vertical edges and both directions</h2>
+      <div id="dense" class="viz-links">
+        <div class="node" data-node="a">A</div><div class="node" data-node="b">B</div><div class="node" data-node="c">C</div>
+        <div class="node" data-node="d">D</div><div class="node" data-node="e">E</div><div class="node" data-node="f">F</div>
+        <div class="node" data-node="g">G</div><div class="node" data-node="h">H</div><div class="node" data-node="i">I</div>
+        <div class="viz-link" data-from="a" data-to="b">writes</div>
+        <div class="viz-link" data-from="b" data-to="a">confirms</div>
+        <div class="viz-link" data-from="a" data-to="d" data-shape="curve">vertical token</div>
+        <div class="viz-link" data-from="b" data-to="e" data-shape="elbow">vertical payload</div>
+        <div class="viz-link" data-from="c" data-to="f">continues down</div>
+        <div class="viz-link" data-from="d" data-to="b" data-shape="curve">crosses to B</div>
+        <div class="viz-link" data-from="e" data-to="a" data-shape="elbow">returns to A</div>
+        <div class="viz-link" data-from="f" data-to="d" data-shape="curve">retries at D</div>
+        <div class="viz-link" data-from="g" data-to="h">stores result</div>
+        <div class="viz-link" data-from="h" data-to="i">notifies worker</div>
+        <div class="viz-link" data-from="i" data-to="g" data-both>checks and responds</div>
+        <div class="viz-link" data-from="c" data-to="g" data-shape="elbow">long diagonal route between C and G</div>
+      </div>
+    </section>
+
+    <section class="case">
+      <h2>Responsive grid</h2>
+      <div id="narrow" class="viz-links">
+        <div class="node" data-node="view">View</div><div class="node" data-node="state">State</div><div class="node" data-node="worker">Worker</div>
+        <div class="node" data-node="cache">Cache</div><div class="node" data-node="disk">Disk</div><div class="node" data-node="queue">Queue</div>
+        <div class="viz-link" data-from="view" data-to="state">updates selection</div>
+        <div class="viz-link" data-from="state" data-to="worker">schedules work</div>
+        <div class="viz-link" data-from="worker" data-to="cache" data-shape="curve">reads cache</div>
+        <div class="viz-link" data-from="worker" data-to="disk" data-shape="elbow">writes a persistent snapshot</div>
+        <div class="viz-link" data-from="disk" data-to="queue" data-both>change notification</div>
+      </div>
+    </section>
+
+    <section class="case">
+      <h2>Impossible label and number placement</h2>
+      <div id="overflow" class="viz-links">
+        <div class="node" data-node="one">One</div>
+        <div class="node" data-node="two">Two</div>
+        <div class="node" data-node="three">Three</div>
+        <div class="viz-link" data-from="one" data-to="two">first forced overflow explanation</div>
+        <div class="viz-link" data-from="two" data-to="three">second forced overflow explanation</div>
+        <div class="viz-link" data-from="three" data-to="one">third forced overflow explanation</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

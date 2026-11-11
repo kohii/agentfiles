@@ -1,0 +1,190 @@
+#!/bin/bash
+#
+# viz-new で作った HTML が共通部品を正しく使えているかを検査する。
+# 見た目を確認しない相手（エージェント）でも気づけるように、静的に分かる崩れだけを拾う。
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_dir="$(cd "$script_dir/.." && pwd)"
+
+src="${1:-}"
+if [ -z "$src" ] || [ ! -f "$src" ]; then
+    echo "usage: viz-check <file.html>" >&2
+    exit 1
+fi
+
+perl - "$src" "$repo_dir/assets/viz/viz.css" <<'PERL'
+use strict;
+use warnings;
+use utf8;
+binmode STDOUT, ':encoding(UTF-8)';
+
+my ($src, $css_path) = @ARGV;
+
+open my $fh, '<:encoding(UTF-8)', $src or die "cannot read $src\n";
+my @lines = <$fh>;
+my $doc = join '', @lines;
+
+my @issues;
+sub issue {
+    my ($line, $msg) = @_;
+    push @issues, sprintf("%s:%d  %s", $src, $line, $msg);
+}
+
+# 何行目かを引くための素朴な探索
+sub line_of {
+    my ($needle) = @_;
+    for my $i (0 .. $#lines) {
+        return $i + 1 if index($lines[$i], $needle) >= 0;
+    }
+    return 1;
+}
+
+# --- 参照しているアセットが実在するか
+my $dir = $src;
+$dir =~ s{/[^/]+$}{};
+$dir = '.' if $dir eq $src;
+while ($doc =~ m{(?:href|src)="((?!\w+://)[^"]+\.(?:css|js))"}g) {
+    my $ref = $1;
+    issue(line_of($ref), "参照先が無い: $ref（viz-new は出力先に assets/ を置く）") unless -f "$dir/$ref";
+}
+
+# --- div / section の閉じ忘れ。後続の要素が親の grid や card に取り込まれてレイアウトが崩れる
+{
+    # 生テキストを持つ要素の中身は数えない（行番号は保つ）
+    my $markup = $doc;
+    $markup =~ s{(<(pre|script|style)\b[^>]*>)(.*?)(</\2>)}{$1 . ($3 =~ tr/\n//cdr) . $4}gsie;
+    $markup =~ s{<!--(.*?)-->}{$1 =~ tr/\n//cdr}gse;
+    my @stack;
+    while ($markup =~ m{<(/?)(div|section)\b}g) {
+        my ($close, $tag) = ($1, $2);
+        my $line = 1 + (substr($markup, 0, $-[0]) =~ tr/\n//);
+        if (!$close) {
+            push @stack, [$tag, $line];
+            next;
+        }
+        while (@stack && $stack[-1][0] ne $tag && $tag eq 'section') {
+            my $open = pop @stack;
+            issue($open->[1], "<$open->[0]> が閉じていない（$line 行目の </section> までに </$open->[0]> が無い）");
+        }
+        if (@stack && $stack[-1][0] eq $tag) {
+            pop @stack;
+        } else {
+            issue($line, "対応する開始タグの無い </$tag>");
+        }
+    }
+    issue($_->[1], "<$_->[0]> が閉じていない") for @stack;
+}
+
+# --- 著者が書ける viz-*。他は viz.js の生成物なので手書きは誤り
+my @authorable = qw(viz-diff viz-tree viz-seq viz-links viz-link viz-toc viz-markdown viz-mermaid);
+my %authorable = map { $_ => 1 } @authorable;
+my %seen;
+while ($doc =~ m{class="([^"]*)"}g) {
+    for my $cls (split /\s+/, $1) {
+        next unless $cls =~ /^viz-/;
+        next if $authorable{$cls} || $seen{$cls}++;
+        issue(line_of($cls), "$cls は viz.js が生成するクラス。手書きするのは @{[join ' / ', @authorable]} だけ");
+    }
+}
+
+# --- テキストを入力にする部品は pre でなければ拡張されない
+for my $name (qw(viz-diff viz-tree viz-markdown viz-mermaid)) {
+    while ($doc =~ m{<(\w+)[^>]*class="[^"]*\b\Q$name\E\b[^"]*"}g) {
+        issue(line_of($name), "$name は <pre> に付ける（今は <$1>）。他のタグだと生テキストのまま出る") if lc($1) ne 'pre';
+    }
+}
+
+# --- viz-seq の宛先が actor 名と一致しているか
+while ($doc =~ m{<div[^>]*class="[^"]*\bviz-seq\b[^"]*"([^>]*)>(.*?)</div>\s*(?=<(?:div|section|/))}gs) {
+    my ($attrs, $body) = ($1, $2);
+    my ($actors) = $attrs =~ /data-actors="([^"]*)"/;
+    unless (defined $actors) {
+        issue(line_of('viz-seq'), "viz-seq に data-actors が無い");
+        next;
+    }
+    my %known = map { $_ => 1 } grep { length } map { s/^\s+|\s+$//gr } split /[|,]/, $actors;
+    while ($body =~ /data-(?:from|to)="([^"]*)"/g) {
+        issue(line_of($1), "viz-seq の \"$1\" が data-actors に無い（この矢印は描かれない）") unless $known{$1};
+    }
+}
+
+# --- viz-link の結び先が data-node と対応しているか
+my %nodes;
+$nodes{$1} = 1 while $doc =~ /data-node="([^"]*)"/g;
+while ($doc =~ m{<[^>]*class="[^"]*\bviz-link\b[^"]*"[^>]*>}g) {
+    my $tag = $&;
+    for my $ref ($tag =~ /data-(?:from|to)="([^"]*)"/g) {
+        issue(line_of($ref), "viz-link の \"$ref\" に対応する data-node が無い（この線は描かれない）") unless $nodes{$ref};
+    }
+}
+
+# --- viz.css が既に持っているものを <style> で書き直していないか
+my %provided;
+if (open my $cfh, '<:encoding(UTF-8)', $css_path) {
+    my $css = join '', <$cfh>;
+    $provided{$1} = 1 while $css =~ /^\s*\.([a-z][\w-]*)/gm;
+}
+while ($doc =~ m{<style[^>]*>(.*?)</style>}gs) {
+    my $block = $1;
+    for my $cls (sort keys %{{ map { $_ => 1 } $block =~ /^\s*\.([a-z][\w-]*)/gm }}) {
+        issue(line_of(".$cls"), ".$cls は viz.css にある。再定義せず既存の定義を使う") if $provided{$cls};
+    }
+    issue(line_of('font-family'), "等幅フォントの再定義は不要（.mono がある）")
+        if $block =~ /font-family[^;]*(?:ui-monospace|SFMono|Menlo)/;
+    issue(line_of('details-marker'), "details のマーカー除去は viz.css で済んでいる")
+        if $block =~ /details-marker/;
+    issue(line_of('content'), "矢印の擬似要素は .arrow / .arrow-down がある")
+        if $block =~ /content:\s*["']\s*[→↓▶]/;
+}
+
+# --- dark mode で取り残される色指定。viz.css のトークンと、viz.css が読み替える Tailwind の色だけが dark に追従する
+{
+    # 生テキスト（pre）の中は対象外。diff やコード例の # は色ではない。行番号は保つ
+    my $markup = $doc;
+    $markup =~ s{(<pre\b[^>]*>)(.*?)(</pre>)}{$1 . ($2 =~ tr/\n//cdr) . $3}gsie;
+    $markup =~ s{<!--(.*?)-->}{$1 =~ tr/\n//cdr}gse;
+    my $line_at = sub { 1 + (substr($markup, 0, $_[0]) =~ tr/\n//) };
+
+    my %reported;
+    my $neutral = qr/^(?:white|black|transparent|current|inherit|neutral|gray|zinc|slate|stone)$/;
+    my $hue = qr/(?:emerald|green|teal|amber|yellow|orange|red|rose|pink|blue|sky|indigo|violet|purple)/;
+    # viz.css が読み替えるものと、中間の濃さの塗り（どちらの地でも見える）
+    my $ok_in_dark = qr/^(?:text-$hue-[5-9]00|bg-$hue-(?:50|100|[4-6]00)|border-$hue-[1-3]00)$/;
+    while ($markup =~ m{class="([^"]*)"}g) {
+        my $line = $line_at->($-[0]);
+        for my $cls (split /\s+/, $1) {
+            next unless $cls =~ /^(?:[a-z-]+:)?(?:bg|text|border|divide|ring|outline|fill|stroke|decoration|accent|caret|placeholder|from|via|to)-([a-z]+)-\d{2,3}$/;
+            next if $1 =~ $neutral;
+            next if $cls =~ $ok_in_dark;
+            next if $reported{$cls}++;
+            issue($line, "$cls は dark で読み替えられない（直す）。意味の色は .is-* を、無彩色は neutral 系を使う");
+        }
+    }
+
+    while ($markup =~ m{<style[^>]*>(.*?)</style>|\bstyle="([^"]*)"|\b(?:fill|stroke|stop-color|bgcolor)="([^"]*)"}gs) {
+        my $block = defined $1 ? $1 : defined $2 ? $2 : $3;
+        my $line = $line_at->($-[0]);
+        next if $block =~ /prefers-color-scheme/;
+        next unless $block =~ /(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()/;
+        next if $reported{"raw:$line"}++;
+        issue($line, "生の色 ($1) は dark で読み替えられない（直す）。--viz-* のトークンか currentColor を使う（両テーマを自分で書くなら prefers-color-scheme を添える）");
+    }
+}
+
+# --- viz-new の review-map 雛形の例文が残っていないか。残っていれば埋めていない節がある（雛形を変えたらここも直す）
+for my $phrase ('（1 行の問い）', '裏取りを頼むときの主張文', '画面上の見え方か、ユーザーの操作で説明する', '何を覚えておくためのものか') {
+    last unless $doc =~ m{href="assets/review\.css"};
+    issue(line_of($phrase), "雛形の例文「$phrase」が残っている。埋めるか、中身のない節ごと消す") if index($doc, $phrase) >= 0;
+}
+
+if (@issues) {
+    print "$_\n" for @issues;
+    printf "\n%d 件。「直す」と付いたものは dark mode で読めなくなるので必ず直す。他は意図してやっているなら無視してよい。\n", scalar @issues;
+    exit 1;
+}
+print "問題なし\n";
+PERL
+
+"$script_dir/agent-url" "$src"

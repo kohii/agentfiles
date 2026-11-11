@@ -1,0 +1,109 @@
+/*
+ * review.css — review-map 専用の部品。viz.css の上に重ねる。
+ * 規約: 構造は .kv / .tb / .terms、判断は .jitem / .nitem、根拠は .ev。
+ * 色は viz.css のトークン経由。ここで定義する色も light / dark の両方を置く。
+ */
+
+:root {
+  --rv-accent: #4f46e5;       /* 判断の色（indigo 系） */
+  --rv-accent-line: #a5b4fc;
+  --rv-accent-bg: #e0e7ff;
+  --rv-accent-fg: #3730a3;
+  --rv-new: #7c3aed;          /* 新語の目印 */
+  --rv-new-line: #c4b5fd;
+  --rv-ok: #16a34a;           /* verdict のボタン。地と反転して塗る */
+  --rv-fix: #dc2626;
+  --rv-ask: #2563eb;
+  --rv-verdict-fg: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --rv-accent: #8f99fa;
+    --rv-accent-line: color-mix(in srgb, var(--rv-accent) 50%, var(--viz-surface));
+    --rv-accent-bg: color-mix(in srgb, var(--rv-accent) 16%, var(--viz-surface));
+    --rv-accent-fg: #c7d2fe;
+    --rv-new: #b39dfb;
+    --rv-new-line: color-mix(in srgb, var(--rv-new) 50%, var(--viz-surface));
+    --rv-ok: #22c55e;
+    --rv-fix: #f05252;
+    --rv-ask: #3b82f6;
+    --rv-verdict-fg: #10151b;
+  }
+}
+
+body { font-size: 14px; }
+p, li, td, dd { line-height: 1.65; }
+h2 { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+h3 { font-size: 14px; font-weight: 600; }
+
+/* ラベル + 内容の 2 列。内容は箇条書きで書く */
+.kv { display: grid; grid-template-columns: 7rem 1fr; gap: .4rem 1rem; align-items: start; }
+.kv > .k { font-size: 12px; font-weight: 600; color: var(--viz-sub); padding-top: .15rem; }
+.kv ul, ul.b { list-style: disc; padding-left: 1.2rem; }
+.kv ul ul { list-style: circle; margin-top: .1rem; }
+.kv li, ul.b li { margin: .1rem 0; }
+
+/* 表 */
+table.tb { width: 100%; border-collapse: collapse; }
+.tb td, .tb th { vertical-align: top; padding: .45rem .6rem; border-bottom: 1px solid var(--viz-line); font-size: 13px; }
+.tb th { font-size: 11px; letter-spacing: .04em; color: var(--viz-sub); font-weight: 600; text-align: left; background: var(--viz-surface-3); }
+.tb tr.grp td { background: var(--viz-surface-3); font-size: 11.5px; font-weight: 600; color: var(--viz-sub); padding: .3rem .6rem; }
+.tb tr:last-child td { border-bottom: 0; }
+.tb tr.off td { color: var(--viz-faint); text-decoration: line-through; }
+
+/* 用語 */
+dl.terms { display: grid; grid-template-columns: 9rem 1fr; gap: .35rem 1rem; }
+dl.terms dt { font-weight: 600; font-size: 13px; }
+dl.terms dd { font-size: 13px; }
+.new { font-size: 10px; font-weight: 600; color: var(--rv-new); border: 1px solid var(--rv-new-line); border-radius: .2rem; padding: 0 .25rem; margin-left: .35rem; vertical-align: middle; }
+
+/* 根拠の段階 (evidence skill の 1〜5)。色は viz.css の意味色に合わせる */
+.ev { display: inline-flex; align-items: center; gap: .25rem; font-size: 11px; padding: 0 .4rem; border-radius: .25rem; border: 1px solid var(--viz-line-strong); color: var(--viz-sub); background: var(--viz-surface); white-space: nowrap; vertical-align: middle; }
+.ev[data-lv="5"], .ev[data-lv="4"] { border-color: color-mix(in srgb, var(--viz-ok) 45%, transparent); background: var(--viz-ok-bg); color: var(--viz-ok); }
+.ev[data-lv="3"] { border-color: var(--rv-accent-line); background: var(--rv-accent-bg); color: var(--rv-accent-fg); }
+.ev[data-lv="2"] { border-color: color-mix(in srgb, var(--viz-warn) 45%, transparent); background: var(--viz-warn-bg); color: var(--viz-warn); }
+.ev[data-lv="1"], .ev[data-lv="0"] { border-color: color-mix(in srgb, var(--viz-bad) 45%, transparent); background: var(--viz-bad-bg); color: var(--viz-bad); }
+.legend { font-size: 11.5px; color: var(--viz-sub); }
+
+/* 判断と注釈 */
+.kind { font-size: 11px; font-weight: 600; padding: .1rem .45rem; border-radius: .25rem; white-space: nowrap; }
+.kind-decide { background: var(--rv-accent-bg); color: var(--rv-accent-fg); }
+.kind-note { background: var(--viz-surface-2); color: var(--viz-sub); }
+.jitem { border-left: 3px solid var(--rv-accent-line); background: var(--viz-surface); border-radius: 0 .5rem .5rem 0; }
+.jitem.kv { gap: .7rem 1.15rem; }
+:where(.jitem) { padding: 1.15rem 1.25rem 1.25rem; }
+.jitem.v-ok { border-left-color: var(--rv-ok); }
+.jitem.v-fix { border-left-color: var(--rv-fix); }
+.jitem.v-ask { border-left-color: var(--rv-ask); }
+.jtitle { font-weight: 600; }
+.nitem { border-left: 3px solid var(--viz-line-strong); background: var(--viz-surface-3); border-radius: 0 .5rem .5rem 0; font-size: 12.5px; }
+:where(.nitem) { padding: .85rem 1.1rem; }
+ul.jlist { padding: 1rem 1.15rem; }
+.jlist a { text-decoration: underline; text-decoration-color: var(--viz-line-strong); text-underline-offset: 2px; }
+.jlist .st { font-size: 11px; color: var(--viz-sub); margin-left: .4rem; }
+.verdict button, .vbtn { font-size: 11.5px; padding: .15rem .5rem; border: 1px solid var(--viz-line-strong); border-radius: .3rem; background: var(--viz-surface); color: var(--viz-sub); white-space: nowrap; }
+.verdict button.on[data-v="ok"] { background: var(--rv-ok); border-color: var(--rv-ok); color: var(--rv-verdict-fg); }
+.verdict button.on[data-v="fix"] { background: var(--rv-fix); border-color: var(--rv-fix); color: var(--rv-verdict-fg); }
+.verdict button.on[data-v="ask"] { background: var(--rv-ask); border-color: var(--rv-ask); color: var(--rv-verdict-fg); }
+.vbtn.on { background: var(--rv-new); border-color: var(--rv-new); color: var(--rv-verdict-fg); }
+.vnote { flex: 1; border: 1px solid var(--viz-line); border-radius: .3rem; padding: .25rem .5rem; font-size: 12px; background: var(--viz-surface); color: inherit; }
+
+/* 要求のトグル */
+.req label { display: flex; gap: .5rem; align-items: flex-start; font-size: 13px; }
+.req input { margin-top: .3rem; }
+
+/* コメント */
+[data-anchor] { position: relative; }
+/* 本文から「b10」のように行を指せるよう、行の ID を見せる */
+tr[data-anchor] > td:first-child::before { content: attr(data-anchor); display: block; font: 10.5px/1.2 ui-monospace, monospace; color: var(--viz-sub); }
+.cbtn { position: absolute; top: .2rem; right: .2rem; opacity: 0; font-size: 11px; line-height: 1; padding: .2rem .4rem; border-radius: .3rem; background: var(--viz-invert-bg); color: var(--viz-invert-fg); cursor: pointer; }
+[data-anchor]:hover .cbtn { opacity: .85; }
+.cbox textarea { width: 100%; font-size: 13px; padding: .4rem .5rem; border: 1px solid var(--viz-faint); border-radius: .3rem; background: var(--viz-surface); color: inherit; }
+.cmt { font-size: 12.5px; border-left: 3px solid var(--viz-info); background: var(--viz-info-bg); padding: .35rem .6rem; border-radius: 0 .3rem .3rem 0; }
+.cmt .q { color: var(--viz-sub); font-size: 11.5px; }
+
+/* その他 */
+.ql { font-size: 11.5px; text-decoration: underline; text-decoration-color: var(--viz-line-strong); text-underline-offset: 2px; color: var(--viz-sub); }
+.topbar { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--viz-line); background: color-mix(in srgb, var(--viz-surface) 90%, transparent); backdrop-filter: blur(6px); }
+.copybtn { border-radius: .3rem; border: 1px solid var(--viz-invert-bg); background: var(--viz-invert-bg); color: var(--viz-invert-fg); padding: .35rem .8rem; font-size: 13px; font-weight: 500; }

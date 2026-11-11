@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""agent-feedback skill の受信箱にエントリを追記・上書き・削除する。
+
+受信箱: ${XDG_STATE_HOME:-~/.local/state}/agent-feedback/inbox.md
+
+クラウドのセッションは終わると消えるので、環境変数 AGENT_FEEDBACK_REPO（owner/name）と
+AGENT_FEEDBACK_PAT があれば、受信箱の代わりにその GitHub リポジトリへ 1 件 1 ファイルで push する。
+手元では pull がそれを受信箱に取り込み、リポジトリから消す。取り込み元は、
+agentfiles の設定ファイル（${XDG_CONFIG_HOME:-~/.config}/agentfiles/config.toml）の feedback_inbox。
+
+見出しの日付・ハーネス・リポジトリ名・セッション ID は環境から埋める。
+ハーネスが判定できないときは add の --harness で渡す。
+
+ID はエントリ本文の SHA-1 の先頭 7 文字で、ファイルには書かない。
+4 文字以上の前方一致で指定できる。受信箱を手で編集しても ID の対応は壊れないが、
+上書きすると ID が変わる。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+ID_LEN = 7
+MIN_PREFIX = 4
+FIELDS = (("situation", "状況"), ("action", "したこと"), ("outcome", "起きたこと"))
+
+
+def inbox_path() -> Path:
+    state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(state) / "agent-feedback/inbox.md"
+
+
+def entry_id(entry: str) -> str:
+    return hashlib.sha1(entry.strip().encode()).hexdigest()[:ID_LEN]
+
+
+def split_entries(text: str) -> tuple[str, list[str]]:
+    """先頭の前置きと、`## ` で始まるエントリの列に分ける。"""
+    preamble: list[str] = []
+    entries: list[list[str]] = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            entries.append([line])
+        elif entries:
+            entries[-1].append(line)
+        else:
+            preamble.append(line)
+    return "\n".join(preamble).strip(), ["\n".join(e).strip() for e in entries]
+
+
+def join_entries(preamble: str, entries: list[str]) -> str:
+    parts = ([preamble] if preamble else []) + entries
+    return "\n\n".join(parts) + "\n" if parts else ""
+
+
+def render_body(values: dict[str, str]) -> str:
+    # 継続行を字下げし、値の中の `## ` がエントリの区切りに見えないようにする
+    return "\n".join(
+        f"- {label}: " + "\n  ".join(values[key].strip().splitlines())
+        for key, label in FIELDS
+    )
+
+
+def render_header(date: str, harness: str, model: str, repo: str, session: str | None) -> str:
+    parts = [f"{date} {harness}/{model}", repo] + ([session] if session else [])
+    return "## " + " · ".join(parts)
+
+
+def find(entries: list[str], prefix: str) -> int:
+    if len(prefix) < MIN_PREFIX:
+        raise LookupError(f"ID は {MIN_PREFIX} 文字以上で指定する: {prefix}")
+    hits = [i for i, e in enumerate(entries) if entry_id(e).startswith(prefix)]
+    if not hits:
+        raise LookupError(f"該当するエントリがない: {prefix}")
+    if len(hits) > 1:
+        raise LookupError(f"複数のエントリに該当する: {prefix}")
+    return hits[0]
+
+
+def detect_harness() -> tuple[str, str | None]:
+    if os.environ.get("CLAUDECODE"):
+        return "claude", os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex", os.environ["CODEX_THREAD_ID"]
+    return "unknown", None
+
+
+def detect_repo() -> str:
+    # 同じ repo の別 clone も同じ名前にするため、origin の URL から取る
+    origin = subprocess.run(
+        ["git", "remote", "get-url", "origin"], capture_output=True, text=True,
+    ).stdout.strip()
+    if origin:
+        return origin.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".git")
+    # linked worktree ではブランチ名のディレクトリになるので、共通の .git の親から取る
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        return Path(common).parent.name
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return Path.cwd().name
+
+
+@contextlib.contextmanager
+def locked_inbox():
+    path = inbox_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(".inbox.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield path
+
+
+def read(path: Path) -> tuple[str, list[str]]:
+    return split_entries(path.read_text() if path.exists() else "")
+
+
+def write(path: Path, preamble: str, entries: list[str]) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".inbox.")
+    with os.fdopen(fd, "w") as f:
+        f.write(join_entries(preamble, entries))
+    os.replace(tmp, path)
+
+
+class FileInbox:
+    """手元の受信箱。entries を書き換えると、抜けるときに保存する。"""
+
+    def __enter__(self):
+        self._lock = locked_inbox()
+        self.path = self._lock.__enter__()
+        self.preamble, self.entries = read(self.path)
+        self._before = list(self.entries)
+        return self
+
+    def __exit__(self, *exc):
+        if exc[0] is None and self.entries != self._before:
+            write(self.path, self.preamble, self.entries)
+        return self._lock.__exit__(*exc)
+
+
+class RepoInbox:
+    """git リポジトリの受信箱。entries/ に 1 件 1 ファイルで置くので、複数のセッションが同時に足しても衝突しない。"""
+
+    def __init__(self, url: str, auth: str | None = None):
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        self.url = url
+        self.dir = cache / "agent-feedback" / hashlib.sha1(url.encode()).hexdigest()[:12]
+        self.git_config = ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {auth}"] if auth else []
+
+    def git(self, *args, in_repo: bool = True) -> str:
+        command = ["git", *self.git_config, *(["-C", str(self.dir)] if in_repo else []), *args]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode:
+            raise LookupError(f"git {args[0]} に失敗した: {result.stderr.strip()}")
+        return result.stdout
+
+    def __enter__(self):
+        # 同じマシンの複数のエージェントが 1 つの clone を共有するので、読んでから push し終えるまで排他にする
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = open(self.dir.with_suffix(".lock"), "w")
+        fcntl.flock(self._lock, fcntl.LOCK_EX)
+        if (self.dir / ".git").exists():
+            self.sync()
+        else:
+            self.git("clone", "-q", "--depth", "1", self.url, str(self.dir), in_repo=False)
+        self.files = sorted((self.dir / "entries").glob("*.md"))
+        self.entries = [f.read_text().strip() for f in self.files]
+        self._before = list(self.entries)
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if exc[0] is None:
+                if self.entries != self._before:
+                    self.commit()
+                # 前回 push できずに残ったコミットも、ここで送る
+                if self.unpushed():
+                    self.push()
+        finally:
+            self._lock.close()
+        return False
+
+    def commit(self):
+        kept = {e: f for f, e in zip(self.files, self._before) if e in self.entries}
+        for f in set(self.files) - set(kept.values()):
+            f.unlink()
+        for e in self.entries:
+            if e not in kept:
+                name = f"{datetime.datetime.now():%Y%m%dT%H%M%S}-{entry_id(e)}.md"
+                (self.dir / "entries").mkdir(exist_ok=True)
+                (self.dir / "entries" / name).write_text(e + "\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=agent-feedback", "-c", "user.email=agent-feedback@users.noreply.github.com",
+                 "commit", "-q", "-m", "agent-feedback")
+
+    # 送り先は main に固定する。作ったばかりの空のリポジトリには追跡するブランチが無いため
+    def has(self, ref: str) -> bool:
+        try:
+            self.git("rev-parse", "-q", "--verify", ref)
+            return True
+        except LookupError:
+            return False
+
+    def sync(self):
+        self.git("fetch", "-q", "origin")
+        if self.has("origin/main"):
+            self.git("rebase", "-q", "origin/main")
+
+    def unpushed(self) -> bool:
+        if not self.has("HEAD"):
+            return False
+        return not self.has("origin/main") or bool(self.git("rev-list", "origin/main..HEAD").strip())
+
+    def push(self):
+        # 他のセッションが先に push していたら取り込んでやり直す。1 件 1 ファイルなので rebase は衝突しない
+        for attempt in range(3):
+            try:
+                self.git("push", "-q", "origin", "HEAD:main")
+                return
+            except LookupError:
+                if attempt == 2:
+                    raise
+                self.sync()
+
+
+def remote_url(spec: str, ssh: bool) -> str:
+    """owner/name を clone 用の URL にする。URL やパスはそのまま使う（テスト用）。"""
+    if "://" in spec or spec.startswith(("/", "git@")):
+        return spec
+    return f"git@github.com:{spec}.git" if ssh else f"https://github.com/{spec}"
+
+
+def cloud_inbox() -> RepoInbox | None:
+    repo, token = os.environ.get("AGENT_FEEDBACK_REPO"), os.environ.get("AGENT_FEEDBACK_PAT")
+    if not (repo and token):
+        return None
+    auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return RepoInbox(remote_url(repo, ssh=False), auth)
+
+
+def open_inbox():
+    if inbox := cloud_inbox():
+        return inbox
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        print("agent-feedback: AGENT_FEEDBACK_REPO が無いので、記録はセッションと一緒に消える。最終報告にも書く",
+              file=sys.stderr)
+    return FileInbox()
+
+
+def cmd_add(args) -> str:
+    harness, session = detect_harness()
+    header = render_header(
+        datetime.date.today().isoformat(), args.harness or harness, args.model, detect_repo(), session,
+    )
+    entry = header + "\n\n" + render_body(vars(args))
+    with open_inbox() as inbox:
+        inbox.entries.append(entry)
+    return entry_id(entry)
+
+
+def cmd_set(args) -> str:
+    with open_inbox() as inbox:
+        i = find(inbox.entries, args.id)
+        header = inbox.entries[i].splitlines()[0]
+        inbox.entries[i] = header + "\n\n" + render_body(vars(args))
+    return entry_id(inbox.entries[i])
+
+
+def cmd_rm(args) -> str:
+    with open_inbox() as inbox:
+        del inbox.entries[find(inbox.entries, args.id)]
+    return ""
+
+
+def config_path() -> Path:
+    if path := os.environ.get("AGENTFILES_CONFIG"):
+        return Path(path)
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agentfiles/config.toml"
+
+
+def configured_inbox() -> str:
+    path = config_path()
+    if not path.exists():
+        return ""
+    return tomllib.loads(path.read_text()).get("feedback_inbox", "")
+
+
+def cmd_pull(args) -> str:
+    """クラウドから届いたエントリを手元の受信箱に移す。"""
+    spec = args.repo or configured_inbox()
+    if not spec:
+        raise LookupError(f"このマシンには取り込む受信箱が無い（{config_path()} の feedback_inbox）")
+    with RepoInbox(remote_url(spec, ssh=True)) as remote:
+        moved = list(remote.entries)
+        if moved:
+            with FileInbox() as local:
+                local.entries.extend(moved)
+            remote.entries.clear()
+    return f"{len(moved)} 件取り込んだ"
+
+
+def cmd_archive(args) -> str:
+    """Move the inbox aside so entries arriving during a triage wait for the next one."""
+    with locked_inbox() as path:
+        if not path.exists():
+            raise LookupError("受信箱は空")
+        archive = path.parent / "archive"
+        archive.mkdir(exist_ok=True)
+        now = datetime.datetime.now()
+        dest = archive / f"inbox-{now:%Y-%m-%d}.md"
+        if dest.exists():
+            dest = archive / f"inbox-{now:%Y-%m-%d-%H%M%S}.md"
+        os.replace(path, dest)
+        os.utime(dest)  # the triage dates its scan of session logs from this
+    return str(dest)
+
+
+def cmd_ls(args) -> str:
+    if inbox := cloud_inbox():
+        with inbox:
+            entries = inbox.entries
+    else:
+        _, entries = read(inbox_path())  # 読むだけなのでロックしない（受信箱に書き込めない Sandbox でも使える）
+    return "\n".join(f"{entry_id(e)}  {e.splitlines()[0][3:]}" for e in entries)
+
+
+def cmd_path(args) -> str:
+    return str(inbox_path())
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="agent-feedback", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    def add_fields(p):
+        p.add_argument("-s", "--situation", required=True, help="状況: 何を頼まれていたか")
+        p.add_argument("-a", "--action", required=True, help="したこと: 自分の行動")
+        p.add_argument("-o", "--outcome", required=True, help="起きたこと: 訂正の原文やエラーの要点")
+
+    p = sub.add_parser("add", help="追記して ID を出力する")
+    p.add_argument("-m", "--model", required=True, help="モデル名（例: claude-fable-5）")
+    p.add_argument("--harness", help="claude / codex / cursor。省略時は環境変数から判定する")
+    add_fields(p)
+    p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("set", help="本文を上書きして新しい ID を出力する。見出しは保つ")
+    p.add_argument("id")
+    add_fields(p)
+    p.set_defaults(func=cmd_set)
+
+    p = sub.add_parser("rm", help="削除する")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_rm)
+
+    sub.add_parser("archive", help="受信箱を archive/ へ移して空にし、移した先を出力する").set_defaults(func=cmd_archive)
+    sub.add_parser("ls", help="ID と見出しを一覧する").set_defaults(func=cmd_ls)
+
+    p = sub.add_parser("pull", help="クラウドから届いたエントリを受信箱に取り込む")
+    p.add_argument("--repo", help="取り込み元（owner/name）。省略時は設定ファイルの feedback_inbox")
+    p.set_defaults(func=cmd_pull)
+    sub.add_parser("path", help="受信箱のパスを出力する").set_defaults(func=cmd_path)
+
+    args = parser.parse_args()
+    try:
+        out = args.func(args)
+    except LookupError as e:
+        print(f"agent-feedback: {e.args[0]}", file=sys.stderr)
+        return 1
+    if out:
+        print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

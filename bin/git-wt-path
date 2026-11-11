@@ -1,0 +1,33 @@
+#!/bin/bash
+# Print the worktree directory for a branch: <main-worktree>-worktree/<branch-name>.
+#
+# The path is resolved from the repository's main worktree, not the current directory,
+# so it stays correct when invoked from inside a linked worktree. Deriving it from
+# `git rev-parse --show-toplevel` would nest a worktree inside another worktree
+# (.../repo-worktree/foo/repo-worktree-worktree/bar).
+#
+# Usage: git-wt-path <branch-name>
+#        git-wt-path --main          # print the main worktree itself
+set -euo pipefail
+
+arg="${1:-}"
+if [ -z "$arg" ]; then
+    echo "Usage: git-wt-path <branch-name> | --main" >&2
+    exit 2
+fi
+
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+
+if [ "$(git rev-parse --is-bare-repository)" = "true" ]; then
+    # A bare repo has no working tree of its own; hang the worktrees off its own name.
+    main_worktree="${common_dir%.git}"
+    main_worktree="${main_worktree%/}"
+else
+    main_worktree=$(dirname "$common_dir")
+fi
+
+if [ "$arg" = "--main" ]; then
+    echo "$main_worktree"
+else
+    echo "${main_worktree}-worktree/${arg}"
+fi

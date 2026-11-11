@@ -1,0 +1,12 @@
+#!/bin/bash
+# Run a hook in this directory: hooks/run <name> runs <name>.py with the hook Python.
+set -euo pipefail
+
+hooks_dir="$(cd "$(dirname "$0")" && pwd)"
+name="${1:?usage: hooks/run <name>}"
+shift
+# install.py prepares this Python. Hooks that use only the standard library also
+# run on python3; bash-guard reports how to install when its packages are missing.
+python="${XDG_DATA_HOME:-$HOME/.local/share}/agentfiles/hooks-venv/bin/python"
+[[ -x "$python" ]] || python=python3
+exec "$python" "$hooks_dir/$name.py" "$@"

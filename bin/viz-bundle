@@ -1,0 +1,102 @@
+#!/bin/bash
+#
+# viz-new で作った HTML のローカルアセットを、単一ファイルにまとめる。
+# assets/viz.css・viz.js は常にインライン化する。
+# --tailwind を付けると Tailwind もローカル生成して埋め込む。Markdown / Mermaid / シンタックスハイライトは CDN 接続が必要。
+
+set -euo pipefail
+
+src=""
+out=""
+with_tailwind=0
+
+usage() {
+    cat <<'EOF'
+usage: viz-bundle [--tailwind] [-o <out.html>] <in.html>
+
+  --tailwind  Tailwind CSS をローカル生成して埋め込む（npx tailwindcss@3 を使う。要ネットワーク）
+  -o          出力先（既定: <in>.bundle.html）
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tailwind) with_tailwind=1; shift ;;
+        -o) out="${2:-}"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+        *) src="$1"; shift ;;
+    esac
+done
+
+if [ -z "$src" ] || [ ! -f "$src" ]; then
+    usage >&2
+    exit 1
+fi
+[ -z "$out" ] && out="${src%.html}.bundle.html"
+
+tw_css=""
+if [ "$with_tailwind" = "1" ]; then
+    work="${TMPDIR:-/tmp}/viz-bundle-tailwind"
+    mkdir -p "$work"
+    printf '@tailwind base;\n@tailwind components;\n@tailwind utilities;\n' > "$work/in.css"
+    if npx -y tailwindcss@3 -i "$work/in.css" -o "$work/out.css" \
+        --content "$(cd "$(dirname "$src")" && pwd)/$(basename "$src")" --minify >/dev/null 2>&1; then
+        tw_css="$work/out.css"
+    else
+        echo "warning: Tailwind の生成に失敗した。CDN 参照のまま出力する。" >&2
+    fi
+fi
+
+perl - "$src" "$tw_css" > "$out" <<'PERL'
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+
+binmode(STDOUT, ':encoding(UTF-8)');
+
+my ($src, $tw_css) = @ARGV;
+my $dir = dirname($src);
+
+sub slurp {
+    my ($path) = @_;
+    open my $fh, '<:encoding(UTF-8)', $path or return undef;
+    local $/;
+    return scalar <$fh>;
+}
+
+# インライン化した中身が埋め込み先のタグを閉じてしまわないようにする
+sub guard {
+    my ($body, $tag) = @_;
+    $body =~ s{</\Q$tag\E}{<\\/$tag}gi;
+    return $body;
+}
+
+my $doc = slurp($src);
+die "cannot read $src\n" unless defined $doc;
+
+# NOTE: 置換ブロック内で別のマッチを行うと $& と $1 が上書きされる。
+# 元のタグをそのまま残す分岐があるので、最初に控えを取っておく。
+$doc =~ s{<link\b[^>]*href="([^"]+)"[^>]*>}{
+    my ($tag, $href) = ($&, $1);
+    my $css = $href =~ m{^\w+://} ? undef : slurp("$dir/$href");
+    defined $css ? "<style>\n" . guard($css, 'style') . "</style>" : $tag;
+}ge;
+
+$doc =~ s{<script\b[^>]*\bsrc="([^"]+)"[^>]*>\s*</script>}{
+    my ($tag, $s) = ($&, $1);
+    if ($s =~ m{cdn\.tailwindcss\.com}) {
+        my $css = $tw_css ? slurp($tw_css) : undef;
+        defined $css ? "<style>\n" . guard($css, 'style') . "\n</style>" : $tag;
+    } elsif ($s =~ m{^\w+://}) {
+        $tag;
+    } else {
+        my $js = slurp("$dir/$s");
+        defined $js ? "<script>\n" . guard($js, 'script') . "</script>" : $tag;
+    }
+}ge;
+
+print $doc;
+PERL
+
+printf '%s\n' "$out"

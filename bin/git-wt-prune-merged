@@ -1,0 +1,321 @@
+#!/bin/bash
+# Report worktrees whose branch has been merged into the repository's default branch,
+# and remove them on request. Detects regular merges, GitHub PR merges (incl. squash/rebase),
+# and offline squash via commit-tree.
+#
+# Nothing is ever deleted without --execute. Branches with no commits of their own are kept
+# (a freshly created worktree is not "merged"), and worktrees living outside the ghq root
+# (Conductor, /tmp scratch) are left alone.
+#
+# Usage: git wt-prune-merged [--all] [--execute] [-p] [-u] [-v]
+#
+#   --all                     Sweep every repo under the ghq root instead of just this one
+#   -x, --execute             Actually remove; without it the run only reports
+#   -p, --pushed              Also treat unmerged worktrees as removable once every commit
+#                             is on origin under the same branch name
+#   -u, --include-untouched   Also treat worktrees whose branch has no commits as removable
+#   -v, --verbose             With --all, show every decision and not just the removals
+#                             (a single-repo run always shows all of them)
+set -euo pipefail
+
+# A `!` alias run from a linked worktree inherits GIT_DIR pointing at that worktree,
+# which overrides every `git -C <other worktree>` below and makes them all report its branch.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+ALL=0
+EXECUTE=0
+PUSHED=0
+INCLUDE_UNTOUCHED=0
+VERBOSE=0
+for arg in "$@"; do
+    case "$arg" in
+        --all) ALL=1 ;;
+        -x|--execute) EXECUTE=1 ;;
+        -p|--pushed) PUSHED=1 ;;
+        -u|--include-untouched) INCLUDE_UNTOUCHED=1 ;;
+        -v|--verbose) VERBOSE=1 ;;
+        -h|--help)
+            # The header block, however long it grows: comments after the shebang.
+            sed -n '2,${/^#/!q;s/^# \{0,1\}//p;}' "$0"
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Resolve what this repo's work lands on, and answer with a remote-tracking ref whenever
+# there is one. Guessing main/master/develop by name picks the wrong trunk in repos that
+# keep several of them, and a local trunk can sit thousands of commits behind its remote —
+# either way the ancestry checks below would be judging against the wrong history.
+detect_base() {
+    local repo="$1" name b
+    name=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || name=""
+    if [[ -n "$name" ]]; then
+        echo "$name"
+        return 0
+    fi
+    for b in main master develop; do
+        if git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$b"; then
+            echo "origin/$b"
+            return 0
+        fi
+    done
+    for b in main master develop; do
+        if git -C "$repo" show-ref --verify --quiet "refs/heads/$b"; then
+            echo "$b"
+            return 0
+        fi
+    done
+    return 1
+}
+
+is_merged_regular() {
+    git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+}
+
+# Only trust a merged PR when its head SHA is exactly what we still have locally.
+# Branch names get reused, and "some PR by this name was merged once" is not a reason
+# to hand unmerged commits to `git branch -D`.
+is_merged_github() {
+    local repo="$1" branch="$2" tip heads
+    command -v gh >/dev/null 2>&1 || return 1
+    tip=$(git -C "$repo" rev-parse "$branch" 2>/dev/null) || return 1
+    heads=$(cd "$repo" && gh pr list --state merged --head "$branch" --limit 20 \
+        --json headRefOid --jq '.[].headRefOid' 2>/dev/null) || return 1
+    [[ -n "$heads" ]] || return 1
+    grep -qx "$tip" <<<"$heads"
+}
+
+# True when origin already has every local commit under the same branch name (the tip is
+# the remote-tracking ref or behind it). Judged from local refs only, so it costs nothing;
+# a push from this clone updates the ref by itself, without a fetch.
+is_pushed() {
+    git -C "$1" merge-base --is-ancestor "$2" "refs/remotes/origin/$2" 2>/dev/null
+}
+
+# Synthesize a commit with branch's tree and merge-base as parent, then check
+# whether its patch-id is already in the base — works for squash merges.
+is_squash_merged_git() {
+    local repo="$1" branch="$2" base="$3"
+    local merge_base tree commit result
+    merge_base=$(git -C "$repo" merge-base "$base" "$branch" 2>/dev/null) || return 1
+    tree=$(git -C "$repo" rev-parse "$branch^{tree}" 2>/dev/null) || return 1
+    commit=$(git -C "$repo" commit-tree "$tree" -p "$merge_base" -m "_wtdm_check_" 2>/dev/null) || return 1
+    result=$(git -C "$repo" cherry "$base" "$commit" 2>/dev/null | head -1) || return 1
+    [[ "$result" == -* ]]
+}
+
+# Local checks first: they are exact and free, so `gh` only ever runs for branches
+# that still look unmerged — which keeps a full sweep from being all network latency.
+is_merged() {
+    local repo="$1" branch="$2" base="$3"
+    is_merged_regular "$repo" "$branch" "$base" && return 0
+    is_squash_merged_git "$repo" "$branch" "$base" && return 0
+    is_merged_github "$repo" "$branch" && return 0
+    return 1
+}
+
+# True when the branch tip sits on base's first-parent lineage, i.e. the branch was
+# created from base and never got a commit of its own. A branch merged with a merge
+# commit is also an ancestor of base, but hangs off the second parent, so it fails here.
+is_untouched() {
+    local repo="$1" branch="$2" base="$3" tip oldest
+    tip=$(git -C "$repo" rev-parse "$branch" 2>/dev/null) || return 1
+    git -C "$repo" merge-base --is-ancestor "$tip" "$base" 2>/dev/null || return 1
+    oldest=$(git -C "$repo" rev-list --first-parent "$tip..$base" 2>/dev/null | tail -1)
+    if [[ -z "$oldest" ]]; then
+        return 0
+    fi
+    [[ "$(git -C "$repo" rev-parse "$oldest^" 2>/dev/null)" == "$tip" ]]
+}
+
+# A `git status` that errors out is not evidence of cleanliness.
+is_worktree_clean() {
+    local out
+    out=$(git -C "$1" status --porcelain 2>/dev/null) || return 1
+    [[ -z "$out" ]]
+}
+
+REMOVED=0 KEPT=0 SKIPPED=0 FAILED=0
+declare -a REPOS=()
+declare -a REPO_LINES=()
+
+# Decide the fate of every linked worktree of one repo. Fills REPO_LINES with the
+# per-worktree decisions and bumps the global counters; the caller does the printing.
+prune_repo() {
+    local repo="$1"
+    REPO_LINES=()
+
+    # First entry of `git worktree list --porcelain` is the main worktree; a repo
+    # without linked ones has nothing to say, not even about its base branch.
+    local -a linked=()
+    local first=1
+    while IFS= read -r line; do
+        [[ "$line" == worktree\ * ]] || continue
+        if [[ $first -eq 1 ]]; then
+            first=0
+            continue
+        fi
+        linked+=("${line#worktree }")
+    done < <(git -C "$repo" worktree list --porcelain 2>/dev/null)
+    [[ ${#linked[@]} -gt 0 ]] || return 0
+
+    # An unfamiliar trunk means we cannot judge this repo — that is out of scope,
+    # not a failure, so it must not poison the exit code.
+    local base base_name
+    if ! base=$(detect_base "$repo"); then
+        REPO_LINES+=("skip (no default branch found): ${#linked[@]} worktrees")
+        SKIPPED=$((SKIPPED + ${#linked[@]}))
+        return 0
+    fi
+    base_name="${base#origin/}"
+
+    local wt_path branch
+    for wt_path in "${linked[@]}"; do
+        if [[ "$wt_path" == "$CURRENT_WT" ]]; then
+            REPO_LINES+=("skip (current worktree): $wt_path")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        # Conductor and /tmp scratch worktrees are not ours to delete. Without a ghq
+        # root to anchor against we cannot tell them apart, so nothing is removable.
+        if [[ -z "$GHQ_ROOT" || "$wt_path" != "$GHQ_ROOT"/* ]]; then
+            REPO_LINES+=("skip (outside ghq root): $wt_path")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        if [[ ! -d "$wt_path" ]]; then
+            REPO_LINES+=("skip (missing dir, run 'git worktree prune'): $wt_path")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        if ! branch=$(git -C "$wt_path" symbolic-ref --short HEAD 2>/dev/null); then
+            REPO_LINES+=("skip (detached HEAD): $wt_path")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        [[ "$branch" == "$base_name" ]] && continue
+
+        # A branch that never left base's own lineage has no work in it — a merged PR is
+        # the only evidence that it is done rather than just created.
+        if [[ $INCLUDE_UNTOUCHED -eq 0 ]] \
+            && is_untouched "$repo" "$branch" "$base" \
+            && ! is_merged_github "$repo" "$branch"; then
+            REPO_LINES+=("skip (no commits yet): $branch  ($wt_path)")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        # The push check is local and free, so it goes first and spares `gh` for most branches.
+        local why=""
+        if [[ $PUSHED -eq 1 ]] && is_pushed "$repo" "$branch"; then
+            why="  [pushed]"
+        elif ! is_merged "$repo" "$branch" "$base"; then
+            REPO_LINES+=("keep:   $branch  ($wt_path)")
+            KEPT=$((KEPT + 1))
+            continue
+        fi
+
+        if ! is_worktree_clean "$wt_path"; then
+            REPO_LINES+=("skip (dirty): $branch  ($wt_path)")
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+
+        if [[ $EXECUTE -eq 0 ]]; then
+            REPO_LINES+=("would remove: $branch  ($wt_path)$why")
+        else
+            local err
+            if ! err=$(git -C "$repo" worktree remove "$wt_path" 2>&1); then
+                REPO_LINES+=("error:  worktree remove failed: $branch  (${err##*: })")
+                FAILED=$((FAILED + 1))
+                continue
+            fi
+            # The worktree is gone by now, so a failing branch delete is its own
+            # story — reporting it as "failed to remove" would be a lie.
+            if ! err=$(git -C "$repo" branch -D "$branch" 2>&1); then
+                REPO_LINES+=("error:  worktree removed but branch kept: $branch  (${err##*: })")
+                FAILED=$((FAILED + 1))
+                continue
+            fi
+            REPO_LINES+=("remove: $branch  ($wt_path)$why")
+        fi
+        REMOVED=$((REMOVED + 1))
+    done
+}
+
+list_repos() {
+    # A linked worktree's .git is a *file*, so worktrees drop out on their own and nested
+    # repos such as workspace/backend are picked up as the independent repos
+    # they are — which `ghq list` alone would miss.
+    find "$GHQ_ROOT" -type d -name .git -prune -print -o -type d -name node_modules -prune 2>/dev/null \
+        | sed 's#/\.git$##' | sort
+}
+
+main() {
+    GHQ_ROOT=$(ghq root 2>/dev/null || true)
+    GHQ_ROOT="${GHQ_ROOT%/}"
+
+    CURRENT_WT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+
+    REPOS=()
+    if [[ $ALL -eq 1 ]]; then
+        [[ -d "$GHQ_ROOT" ]] || { echo "Error: ghq root '$GHQ_ROOT' is not a directory." >&2; exit 1; }
+        while IFS= read -r repo; do
+            REPOS+=("$repo")
+        done < <(list_repos)
+        [[ ${#REPOS[@]} -gt 0 ]] || { echo "No repositories under $GHQ_ROOT."; return 0; }
+    else
+        [[ -n "$CURRENT_WT" ]] || { echo "Error: not inside a git repository." >&2; exit 1; }
+        # Operate on the whole repo even when invoked from one of its linked worktrees.
+        # (sed rather than `head -1`: it drains the pipe, so pipefail sees no SIGPIPE.)
+        REPOS=("$(git worktree list --porcelain | sed -n '1s/^worktree //p')")
+    fi
+
+    local repo
+    for repo in "${REPOS[@]}"; do
+        prune_repo "$repo"
+        [[ ${#REPO_LINES[@]} -gt 0 ]] || continue
+
+        local -a shown=()
+        if [[ $VERBOSE -eq 1 || $ALL -eq 0 ]]; then
+            shown=("${REPO_LINES[@]}")
+        else
+            local l
+            for l in "${REPO_LINES[@]}"; do
+                case "$l" in remove:*|would\ remove:*|error:*) shown+=("$l") ;; esac
+            done
+        fi
+        [[ ${#shown[@]} -gt 0 ]] || continue
+
+        if [[ $ALL -eq 1 ]]; then
+            printf '=== %s ===\n' "${repo#"$GHQ_ROOT"/}"
+            printf '  %s\n' "${shown[@]//"$GHQ_ROOT"\//}"
+            echo
+        else
+            printf '%s\n' "${shown[@]}"
+        fi
+    done
+
+    local scope="" tally
+    [[ $ALL -eq 1 ]] && scope=" across ${#REPOS[@]} repos"
+    tally="kept: $KEPT, skipped: $SKIPPED"
+    [[ $FAILED -gt 0 ]] && tally="$tally, failed: $FAILED"
+    if [[ $EXECUTE -eq 1 ]]; then
+        echo "Removed: $REMOVED$scope, $tally"
+    else
+        echo "[dry-run] Would remove: $REMOVED$scope, $tally"
+    fi
+
+    [[ $FAILED -eq 0 ]]
+}
+
+main
