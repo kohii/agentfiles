@@ -33,5 +33,3 @@ description: 機能追加やリファクタリングで、モジュールの責�
 - 同じ回避策や特別扱いが各所に現れる、型を回避するキャストが増える、利用側が内部の順序を守る必要が生じる、といった傾向は設計を見直す合図とする
 - 判明した制約を最初から知っていたとして、型・責務・境界を考え直す。個々の例外の数より、それらが共通する設計上の問題から生じているかで判断する
 - 構造を改めたら、不要になった回避策や層も取り除く
-
-参考: [pstack の architect](https://github.com/cursor/plugins/blob/main/pstack/skills/architect/SKILL.md)、[設計の観点](https://github.com/cursor/plugins/blob/main/pstack/skills/architect/references/runner-prompt.md)、[設計で避ける構造](https://github.com/cursor/plugins/blob/main/pstack/skills/architect/references/design-red-flags.md)

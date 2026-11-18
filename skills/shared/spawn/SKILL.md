@@ -9,12 +9,12 @@ description: 実装・調査タスクを外部の中堅エンジニアに任せ�
 ## Codex
 
 ```bash
-codex exec --model gpt-6.1-sol -c 'model_reasoning_effort=medium' -s workspace-write --cd <プロジェクトのルートの絶対パス> "<request>" </dev/null 2>/dev/null
+codex exec --model gpt-6.2-sol -c 'model_reasoning_effort=medium' -s workspace-write --cd <プロジェクトのルートの絶対パス> "<request>" </dev/null 2>/dev/null
 ```
 
 - `</dev/null` 必須。stdin 開放だと 30 分以上ハングする
 - 前回文脈を引き継ぐなら `exec resume --last`
-- model と effort: 通常は `gpt-6.1-sol` / `medium`、低難易度は `gpt-6-luna` / `xhigh`、重要な設計判断を伴うなら `gpt-6-astra` / `medium`
+- model と effort: 通常は `gpt-6.2-sol` / `medium`、低難易度は `gpt-6-luna` / `xhigh`、重要な設計判断を伴うなら `gpt-6.2-astra` / `medium`
 
 ## Cursor
 

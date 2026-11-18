@@ -72,5 +72,3 @@ updated と bug は両方当てはまることがある（更新で検証がコ�
 どの失敗が検証のずれで、どれがコードのバグかを明言する。更新前に通って更新後に落ちた検査は、以前の合格はコードとずれた古い検証に対するものだったと書く。
 
 検証の更新は、プロダクトの修正とは別の変更にする。
-
-参考: [pstack の maintain-formal-verification-skill](https://github.com/cursor/plugins/blob/main/pstack/skills/maintain-formal-verification-skill/SKILL.md)

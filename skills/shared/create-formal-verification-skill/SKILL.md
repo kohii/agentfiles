@@ -59,5 +59,3 @@ disable-model-invocation: true
 - 何を検証したか、使った道具とその理由、上限、検査で見つかったこと（平易に）、実行方法、カバーしない範囲を伝える
 - 次の対象は、今回の対象と同じくらい効く候補を見つけたときだけ提案する
 - 検査を再実行せずに入った変更の後は、`maintain-formal-verification-skill` で検証をコードに合わせ直すよう案内する
-
-参考: [pstack の create-formal-verification-skill](https://github.com/cursor/plugins/blob/main/pstack/skills/create-formal-verification-skill/SKILL.md)
