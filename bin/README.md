@@ -32,6 +32,12 @@ agent-instructions path               # 生成元のパスを出力する
 
 検証: `python3 -m unittest discover -s tests -p test_agent_feedback.py`
 
+## 今のセッション
+
+`agent-session` は、今動いているエージェントのセッションを出す。引数なしで pr-rule skill の作業記録に貼る行を、`--id` でハーネスとセッション ID を出す。`agent-feedback` の見出しも同じ判定を使う。子のハーネスは親の環境変数を継ぐので、Claude Code と Codex の両方の ID があれば、transcript の始まりが新しいほうを今のセッション、古いほうを起動元とする。作業記録の行には起動元も添える。
+
+検証: `python3 -m unittest discover -s tests -p test_agent_feedback.py`
+
 ## 図解の HTML
 
 visualize・review-map skill が書く HTML のためのコマンド。雛形を作る `viz-new`、検査する `viz-check`、1 ファイルにまとめる `viz-bundle` がある。HTML は共通のアセット `assets/viz/`（`viz.css`・`viz.js`・見本帳の `demo.html`）を使う。

@@ -112,6 +112,15 @@ class GuardTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIsNone(guard.violation(source, ROOT))
 
+    def test_zsh_status_assignment_is_rejected(self):
+        with mock.patch.dict(os.environ, SHELL="/bin/zsh"):
+            for source in ["make; status=$?; git restore f", "status=1 true", "x && status=0"]:
+                self.assertEqual(guard.violation(source, ROOT), guard.ZSH_STATUS_MESSAGE, source)
+            for source in ["rc=$?", 'echo "status=1"', "bash -c 'status=1; echo $status'", "git status"]:
+                self.assertIsNone(guard.violation(source, ROOT), source)
+        with mock.patch.dict(os.environ, SHELL="/bin/bash"):
+            self.assertIsNone(guard.violation("status=1", ROOT))
+
     def test_command_after_heredoc_is_checked(self):
         self.assertEqual(guard.violation(
             "cat <<'EOF'\nexample\nEOF\ngit switch topic\n", ROOT,
@@ -165,13 +174,24 @@ class PrStateGateTests(unittest.TestCase):
     def open_prs(self, listing):
         (self.bindir / "prs").write_text(listing)
 
-    def pr_body(self, target=None, line="- 対象: {}"):
-        # pr-rule の形: 読み手向けの検証節と、本文の最後に畳んだ作業記録（checkout の報告）
+    REVIEW = "- レビュー: done\n  - consult (codex): 指摘 2 件。1 件却下（呼び出し元で検証済み）\n  - code-review: skip — 1 行の設定変更"
+
+    def report(self, target=None, line="- 対象: {}", review=REVIEW, items=None):
+        """checkout の報告の形: 対象、レビュー（1 回ごとにネスト）、項目ごとの状態の行"""
         target = target or self.git("rev-parse", "HEAD")
+        if items is None:
+            items = ["- 目的, 設計, 簡潔さ, 差分: done — 差分を読み直した",
+                     "- 動作確認: done — 「検証」節参照", "- 規約、文章: done", "- テスト: skip — 設定だけの変更",
+                     "- 文書: skip"]
+        return "\n".join([line.format(target), review, *items])
+
+    def pr_body(self, report=None, **kwargs):
+        # pr-rule の形: 読み手向けの検証節と、本文の最後に畳んだ作業記録（checkout の報告）
         body = ("## 目的\n\n- 対象: 一覧画面の並び順\n\n## 検証\n\n修正前に落ちるテストを足した\n\n"
                 "## Issues\n\nCloses SMO-1\n\n<details>\n<summary>作業記録</summary>\n\n"
-                f"- セッション: claude/m1 · s1\n\n{line.format(target)}\n- レビュー: skip: 小さい\n</details>\n")
+                f"- セッション: claude/m1 · s1\n{report or self.report(**kwargs)}\n\n</details>\n")
         (self.bindir / "view").write_text(json.dumps({"body": body}))
+        return body
 
     def test_create_needs_draft_and_a_body_file(self):
         self.assertIn("--body-file", guard.violation("gh pr create --draft --body text", self.repo))
@@ -205,21 +225,72 @@ class PrStateGateTests(unittest.TestCase):
         self.assertIsNone(guard.violation("gh pr ready", self.repo))
         self.assertIsNone(guard.violation("gh pr ready 12", self.repo))
         self.assertIn("pr view 12 --json body,isCrossRepository", self.calls.read_text())
-        for line in ["対象: {}", "対象: `{}`"]:  # checkout skill の報告の書き方そのまま
+        for line in ["対象: {}", "- 対象: `{}`"]:
             self.pr_body(line=line)
             self.assertIsNone(guard.violation("gh pr ready", self.repo), line)
         self.pr_body(line="確認した: {}")  # 目的の「対象: 一覧画面の…」は SHA ではないので拾わない
-        reason = guard.violation("gh pr ready", self.repo)
-        self.assertIn("`対象: <HEAD の SHA>` の行が無い", reason)
-        self.assertIn("動かして確認したか", reason)
+        self.assertIn("`- 対象: <HEAD の SHA>` の行が無い", guard.violation("gh pr ready", self.repo))
         self.pr_body()
         self.git("commit", "--allow-empty", "-m", "b")
-        reason = guard.violation("gh pr ready", self.repo)
-        self.assertIn("HEAD", reason)
-        self.assertIn("動かして確認したか", reason)
+        self.assertIn("HEAD", guard.violation("gh pr ready", self.repo))
         self.assertIsNone(guard.violation("gh pr ready --undo", self.repo))
         (self.bindir / "gh").write_text("#!/bin/bash\nexit 4\n")
         self.assertIsNone(guard.violation("gh pr ready", self.repo))  # gh pr ready will fail itself
+
+    def test_ready_needs_a_status_line_for_every_checkout_item(self):
+        self.pr_body(items=["- 目的: done", "- Checkout:", "  - 動作確認: done — E2E で確認"])
+        reason = guard.violation("gh pr ready", self.repo)
+        self.assertIn("  - 動作確認: 変更した挙動そのものを動かして確認したか", reason)  # nested is not a status line
+        self.assertNotIn("  - 目的:", reason)
+        self.pr_body(items=self.report().splitlines()[4:] + ["- 動作確認: blocked — 実機が無い"])
+        self.assertIn("blocked が残っている", guard.violation("gh pr ready", self.repo))
+
+    def test_ready_needs_each_review_round_nested_under_the_review(self):
+        self.pr_body(review="- レビュー: skip — 小さい差分")
+        self.assertIn("skip しない", guard.violation("gh pr ready", self.repo))
+        self.pr_body(review="- レビュー: done — architect のレビューで指摘 0 件")
+        self.assertIn("`指摘 N 件`", guard.violation("gh pr ready", self.repo))
+        self.pr_body(review="- レビュー: done\n  - code-review: skip — 小さい\n- メモ: 指摘 3 件")
+        self.assertIn("`指摘 N 件`", guard.violation("gh pr ready", self.repo))
+
+    def test_ready_needs_the_items_of_the_repository_checklist(self):
+        (self.repo / ".agents").mkdir()
+        (self.repo / ".agents/checkout.md").write_text(
+            "# repo の checkout 項目\n\n- **リリースノート**: 利用者に見える変更を書いたか\n")
+        self.pr_body()
+        self.assertIn("利用者に見える変更を書いたか", guard.violation("gh pr ready", self.repo))
+        self.pr_body(items=self.report().splitlines()[4:] + ["- リリースノート, ADR: skip — 内部の変更"])
+        self.assertIsNone(guard.violation("gh pr ready", self.repo))
+
+    def test_ready_needs_a_line_for_the_session_marking_it_ready(self):
+        self.pr_body()
+        self.assertIsNone(guard.violation("gh pr ready", self.repo, "s1"))
+        self.assertIn("(s2)", guard.violation("gh pr ready", self.repo, "s2"))
+        # agent-session の起動元の行は、その起動元のセッションの行ではない
+        self.pr_body(report="  - 起動元: claude/m0 · s2\n" + self.report())
+        self.assertIsNone(guard.violation("gh pr ready", self.repo, "s1"))
+        self.assertIn("(s2)", guard.violation("gh pr ready", self.repo, "s2"))
+        self.assertIn("(s2)", guard.violation("bash -c 'gh pr ready'", self.repo, "s2"))
+
+    def test_create_and_edit_check_the_report_in_the_body_file(self):
+        body_file = self.repo / ".kohii/PR_BODY.md"
+        body_file.parent.mkdir()
+        create = "gh pr create --draft --body-file .kohii/PR_BODY.md"
+        body_file.write_text("## 目的\n\nまだ\n\n<details>\n<summary>作業記録</summary>\n\n"
+                             "- セッション: claude/m1 · s1\n</details>\n")
+        self.assertIsNone(guard.violation(create, self.repo))  # no report yet in a draft
+        body_file.write_text(self.pr_body(self.report(review="- Checkout:\n  - done: レビューした", items=[])))
+        self.assertIn("  - 動作確認:", guard.violation(create, self.repo))  # a report starts at its `対象:` line
+        body_file.write_text(self.pr_body(review="- レビュー: done", items=["- 動作確認: blocked — 実機が無い"]))
+        reason = guard.violation(create, self.repo)
+        self.assertIn(".kohii/PR_BODY.md の作業記録", reason)
+        self.assertIn("`指摘 N 件`", reason)
+        self.assertNotIn("blocked が残っている", reason)  # a draft may be blocked
+        self.assertEqual(reason, guard.violation("gh pr edit 12 -F .kohii/PR_BODY.md", self.repo))
+        body_file.write_text(self.pr_body())
+        self.assertIsNone(guard.violation(create, self.repo))
+        self.assertIsNone(guard.violation("gh pr edit 12 --body-file=missing.md", self.repo))  # gh reports it
+        self.assertFalse(self.calls.exists())  # no gh call for create/edit
 
     def test_ready_skips_the_verification_section_for_a_fork_pr(self):
         (self.bindir / "view").write_text(json.dumps({
@@ -251,6 +322,17 @@ class PrStateGateTests(unittest.TestCase):
         self.assertIsNone(guard.violation("git push origin --delete feature", self.repo))
         (self.bindir / "gh").write_text("#!/bin/bash\nexit 4\n")
         self.assertIsNone(guard.violation(push, self.repo))  # gh cannot answer: the push will fail too
+
+    def test_commands_earlier_on_the_line_run_first(self):
+        self.open_prs('[{"number": 12, "isDraft": false}]')
+        self.assertIsNone(guard.violation("gh pr ready --undo && git push", self.repo))
+        self.assertIn("gh pr ready --undo", guard.violation("git push && gh pr ready --undo", self.repo))
+        body_file = self.repo / ".kohii/PR_BODY.md"
+        body_file.parent.mkdir()
+        body_file.write_text(self.pr_body())
+        (self.bindir / "view").write_text(json.dumps({"body": "## 目的\n\nまだ\n"}))
+        self.assertIsNone(guard.violation("gh pr edit --body-file .kohii/PR_BODY.md && gh pr ready", self.repo))
+        self.assertIn("「## 検証」節", guard.violation("gh pr ready && gh pr edit -F .kohii/PR_BODY.md", self.repo))
 
     def test_unresolvable_directory_blocks_only_gated_commands(self):
         for source in ['cd "$nowhere" && git push', "cd $(git-wt-path x) && git push",
@@ -294,6 +376,20 @@ class SkillGuardTests(unittest.TestCase):
         self.assertEqual(skills.violation(edit), skills.SKILL_MESSAGE)
         self.load_skill(self.log, "skill-writing")
         self.assertIsNone(skills.violation(edit))
+
+    def test_markdown_under_skills_waits_for_skill_writing(self):
+        installed = self.dir / "home/.claude/skills"
+        installed.mkdir(parents=True)
+        (installed / "x").symlink_to(self.repo / "src/x")  # resolves outside any skills directory
+        targets = [self.repo / ".agents/skills/x/references/a.md", self.dir / "home/.codex/skills/x/b.md",
+                   installed / "x/c.md", self.dir / "SKILL.md"]
+        self.load_skill(self.log)  # Markdown in a repo needs technical-writing too
+        for path in targets:
+            self.assertEqual(skills.violation(self.payload(path)), skills.SKILL_MESSAGE, path)
+        self.assertIsNone(skills.violation(self.payload(self.repo / "skills/x/run.py")))
+        self.load_skill(self.log, "skill-writing")
+        for path in targets:
+            self.assertIsNone(skills.violation(self.payload(path)), path)
 
     def test_prose_waits_for_the_skill(self):
         targets = [self.repo / "README.md", self.repo / "docs/new.md",
@@ -416,7 +512,7 @@ class LanguageGuardTests(unittest.TestCase):
 
 
 class WritingLintTests(unittest.TestCase):
-    """Only NG expressions of the checklist and full stops in headings, outside code and 「」."""
+    """Only NG expressions of the checklist, outside code and 「」."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -428,29 +524,23 @@ class WritingLintTests(unittest.TestCase):
 
     def test_markdown(self):
         text = "\n".join([
-            "# 起動は1回。フックは中に置く",   # 1: heading with a full stop
+            "# 起動は1回。フックは中に置く",   # 1: a full stop in a heading is fine
             "変更が本番に着弾する。",           # 2: NG
             "「着弾」や `無言で` と書かない。",  # 3: quoted, a mention
             "```",
             "## 着弾。",                       # 5: code
             "```",
             "設計の要。要件の要約は腑に落ちる。",  # 7: only 「の要。」
-            "## 方針",
-            "## 「なぜ。」と問う",              # 9: quoted full stop
         ])
-        self.assertEqual(self.lines(writing.lint_markdown(text)), [1, 2, 7])
+        self.assertEqual(self.lines(writing.lint_markdown(text)), [2, 7])
 
     def test_html(self):
         text = "\n".join([
             "<title>起動は1回。フックは中に置く</title>",
             "<h2>方針</h2><p>例外が無言で消える</p>",
-            "<pre>平らに。</pre><script>'着弾'</script>",
-            "<svg><title>a。b</title></svg>",
-            "<h3>名前を<code>x。y</code>で取る</h3>",
+            "<pre>平らに。</pre><script>'着弾'</script><code>静かに</code>",
         ])
-        issues = writing.lint_html(text)
-        self.assertEqual(self.lines(issues), [1, 2])
-        self.assertIn("見出し", issues[0][1])
+        self.assertEqual(self.lines(writing.lint_html(text)), [2])
 
     def run_hook(self, payload):
         return subprocess.run(["bash", str(HOOKS / "run"), "writing-lint"], text=True,
@@ -470,10 +560,10 @@ class WritingLintTests(unittest.TestCase):
 
     def test_codex_patch(self):
         (self.dir / "a.md").write_text("既存の着弾\n追加の着弾\n")
-        (self.dir / "b.html").write_text("<h1>新規。ファイル</h1>\n")
+        (self.dir / "b.html").write_text("<p>新規の着弾</p>\n")
         patch = "\n".join([
             "*** Begin Patch", "*** Update File: a.md", "@@", " 既存の着弾", "+追加の着弾",
-            "*** Add File: b.html", "+<h1>新規。ファイル</h1>", "*** End Patch"])
+            "*** Add File: b.html", "+<p>新規の着弾</p>", "*** End Patch"])
         result = self.run_hook({"tool_name": "apply_patch", "cwd": str(self.dir),
                                 "tool_input": {"command": patch}})
         self.assertEqual(result.returncode, 2)
@@ -483,7 +573,7 @@ class WritingLintTests(unittest.TestCase):
 
     def test_cursor_gets_additional_context(self):
         path = self.dir / "doc.md"
-        path.write_text("# 起動。終了\n")
+        path.write_text("# 起動の要となる\n")
         result = self.run_hook({"tool_name": "Write", "cursor_version": "2026.10.01",
                                 "tool_input": {"file_path": str(path), "content": "…"}})
         self.assertEqual(result.returncode, 0)

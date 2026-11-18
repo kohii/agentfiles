@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check agent-written Markdown / HTML for expressions technical-writing forbids.
 
-Only rules with few false positives: NG expressions from the checklist, and a
-full stop in a heading or title. Code and text quoted in 「」 are skipped, since
-quoting an expression mentions it rather than uses it.
+Only rules with few false positives: NG expressions from the checklist. Code
+and text quoted in 「」 are skipped, since quoting an expression mentions it
+rather than uses it.
 
 With file arguments, prints issues and exits 1. Without, runs as a PostToolUse
 hook of Claude Code, Codex or Cursor and hands the issues back to the agent.
@@ -23,7 +23,6 @@ NG = [
     (re.compile(r"着弾|平らに|無言で|被害窓|静かに"),
      "英語を直訳した語彙・比喩を使わない。日本の開発者が普段使う表現にする"),
 ]
-HEADING_STOP = "見出し・タイトルに句点を入れない。2 文になるなら 1 つの句にまとめ、説明は本文に回す"
 QUOTED = re.compile(r"「[^「」\n]*」|`[^`\n]*`")
 
 
@@ -54,42 +53,29 @@ def lint_markdown(text):
         if opener:
             fence = opener.group(1)
             continue
-        if re.match(r"#{1,6}\s", line) and "。" in mask(line):
-            issues.append((number, HEADING_STOP))
         issues += scan(line, number)
     return sorted(issues)
 
 
 class _HtmlLinter(HTMLParser):
     SKIP = {"script", "style", "pre", "code", "svg"}
-    HEADINGS = {"title", "h1", "h2", "h3", "h4", "h5", "h6"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.issues = []
         self.skipping = []
-        self.heading = None  # [tag, first line, text]
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self.skipping.append(tag)
-        elif tag in self.HEADINGS and not self.skipping:
-            self.heading = [tag, self.getpos()[0], ""]
 
     def handle_endtag(self, tag):
         if self.skipping and self.skipping[-1] == tag:
             self.skipping.pop()
-        elif self.heading and self.heading[0] == tag:
-            if "。" in mask(self.heading[2]):
-                self.issues.append((self.heading[1], HEADING_STOP))
-            self.heading = None
 
     def handle_data(self, data):
-        if self.skipping:
-            return
-        if self.heading:
-            self.heading[2] += data
-        self.issues += scan(data, self.getpos()[0])
+        if not self.skipping:
+            self.issues += scan(data, self.getpos()[0])
 
 
 def lint_html(text):

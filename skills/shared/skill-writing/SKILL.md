@@ -58,6 +58,7 @@ description は skill 一覧からエージェントがどれを呼ぶかを判�
 
 ## scripts や外部ツールに触れるとき
 
+- SKILL.md から script を参照するときは「この skill の `scripts/foo`」と書く（単に `scripts/foo` では作業ディレクトリ基準と読まれることがある）
 - script の想定エラーは内部で処理する。未処理のまま Claude に投げ返さない
 - 他人と共有する skill には、個人環境にしかないコマンドや設定への依存を書かない
 - Sandbox 外で実行する必要があることを伝えるときには `dangerouslyDisableSandbox: true で...` などのように書かず、素直に「Sandbox 外で...」などと書く（Claude Code 以外を用いる場合があるため）

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""今動いているエージェントのセッション（Claude Code / Codex）を出す。
+
+    agent-session         # pr-rule skill の作業記録に貼る「セッション」行（起動元があれば子の行に続けて）
+    agent-session --id    # "<harness> <session id>"（agent-feedback の見出しと同じ値）
+
+子のハーネスは親の環境変数を継ぐので、Claude Code から起動した Codex には
+CLAUDE_CODE_SESSION_ID も残っている（逆も同じ）。どちらも設定されていたら、
+transcript の始まりが新しいほう（子）を今のセッション、古いほうを起動元とする。
+"""
+
+import glob
+import json
+import os
+import sys
+from datetime import datetime
+
+HOME = os.path.expanduser("~")
+
+
+def records(path):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+
+def first_timestamp(path):
+    return next((r["timestamp"] for r in records(path) if isinstance(r.get("timestamp"), str)), "")
+
+
+def transcript(harness, sid):
+    pattern = {
+        "claude": f"{HOME}/.claude/projects/*/{sid}.jsonl",
+        "codex": f"{HOME}/.codex/sessions/*/*/*/rollout-*-{sid}.jsonl",
+    }[harness]
+    paths = glob.glob(pattern)
+    return paths[0] if paths else None
+
+
+def chain():
+    """環境にあるセッションを、今のセッション、その起動元の順に並べる。各要素は (harness, id, transcript)。"""
+    found = []
+    for harness, var in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
+        sid = os.environ.get(var)
+        if sid:
+            path = transcript(harness, sid)
+            found.append((first_timestamp(path) if path else "", harness, sid, path))
+    return [(harness, sid, path) for _, harness, sid, path in sorted(found, reverse=True)]
+
+
+def current():
+    """(harness, session id, transcript path or None)。判定できなければ None。"""
+    sessions = chain()
+    return sessions[0] if sessions else None
+
+
+def title_and_model(harness, sid, path):
+    if harness == "claude":
+        # /rename（agent-name）を自動の題名（ai-title）より優先する。名前もモデルも最後のものが現在の値
+        named, titled, model = "", "", ""
+        for r in records(path) if path else ():
+            if r.get("type") == "agent-name":
+                named = r.get("agentName", "")
+            elif r.get("type") == "ai-title":
+                titled = r.get("aiTitle", "")
+            elif r.get("type") == "assistant":
+                model = r.get("message", {}).get("model") or model
+        return named or titled, model
+    name, model = "", ""
+    index = f"{HOME}/.codex/session_index.jsonl"
+    if os.path.exists(index):
+        for r in records(index):
+            if r.get("id") == sid:
+                name = r.get("thread_name", "")
+    for r in records(path) if path else ():
+        if r.get("type") == "turn_context":
+            model = r.get("payload", {}).get("model") or model
+    return name, model
+
+
+def local_time(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().isoformat(timespec="minutes")
+
+
+def describe(harness, sid, path):
+    name, model = title_and_model(harness, sid, path)
+    started = first_timestamp(path) if path else ""
+    parts = [f"{harness}/{model}" if model else harness, sid, local_time(started) if started else "", name]
+    return " · ".join(p for p in parts if p)
+
+
+def main(argv):
+    sessions = chain()
+    if not sessions:
+        print("agent-session: CLAUDE_CODE_SESSION_ID も CODEX_THREAD_ID も未設定", file=sys.stderr)
+        return 1
+    if argv == ["--id"]:
+        print(*sessions[0][:2])
+        return 0
+    print("- セッション: " + describe(*sessions[0]))
+    for parent in sessions[1:]:
+        print("  - 起動元: " + describe(*parent))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

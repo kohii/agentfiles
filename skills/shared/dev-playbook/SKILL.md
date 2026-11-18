@@ -19,7 +19,7 @@ description: ユーザーから依頼された開発を主担当として進め�
 - 大きな作業の場合は、適切な粒度の実装タスクを切り出してサブエージェントに実行させる（`delegate` skill）
 - `pr-rule` skill で draft PR を作る
 - PR ごとに `checkout` skill で品質保証を行い、ready にする
-- `design-doc` skill で Disign doc を作成する
+- `design-doc` skill で design doc を作成する
 
 重要な方針判断が未決なら、調査・試作で判断材料を揃えてユーザーに確認する。
 
@@ -33,5 +33,6 @@ description: ユーザーから依頼された開発を主担当として進め�
 - 作ったものと選んだ案
 - 検証と証拠
 - blocked と未確認、その理由
+- 上の段取りのうち省いたものと、その理由
 
 Note: このままマージして良い確信が低い PR を done として報告しない

@@ -22,8 +22,10 @@ class AgentFeedbackTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.inbox = Path(self.tmp.name) / "agent-feedback" / "inbox.md"
         self.env = {
-            **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CODEX_THREAD_ID")},
+            **{k: v for k, v in os.environ.items()
+               if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")},
             "XDG_STATE_HOME": self.tmp.name,
+            "HOME": self.tmp.name,
         }
 
     def tearDown(self):
@@ -49,6 +51,30 @@ class AgentFeedbackTests(unittest.TestCase):
         self.assertRegex(text, r"\n\n## \d{4}-\d\d-\d\d claude/m1 · \S+ · sid\n\n- 状況: 状況\n- したこと: 行動\n- 起きたこと: 結果\n$")
         self.assertRegex(entry_id, r"^[0-9a-f]{7}$")
         self.assertIn(entry_id, self.run_cli("ls").stdout)
+
+    def test_child_session_wins_over_inherited_parent_id(self):
+        # Claude Code から起動した Codex は CLAUDE_CODE_SESSION_ID を継いでいる
+        home = Path(self.tmp.name)
+        claude = home / ".claude/projects/p/parent.jsonl"
+        codex = home / ".codex/sessions/2026/11/15/rollout-2026-11-15T09-00-00-child.jsonl"
+        for path, ts in ((claude, "2026-11-15T08:00:00Z"), (codex, "2026-11-15T09:00:00Z")):
+            path.parent.mkdir(parents=True)
+            path.write_text(f'{{"timestamp": "{ts}"}}\n')
+        self.add(CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="parent", CODEX_THREAD_ID="child")
+        self.assertRegex(self.inbox.read_text(), r"^## \S+ codex/m1 · \S+ · child\n")
+
+    def test_agent_session_shows_the_child_and_the_session_that_started_it(self):
+        home = Path(self.tmp.name)
+        claude = home / ".claude/projects/p/parent.jsonl"
+        codex = home / ".codex/sessions/2026/11/15/rollout-2026-11-15T09-00-00-child.jsonl"
+        for path, ts in ((claude, "2026-11-15T08:00:00Z"), (codex, "2026-11-15T09:00:00Z")):
+            path.parent.mkdir(parents=True)
+            path.write_text(f'{{"timestamp": "{ts}"}}\n')
+        out = subprocess.run(
+            [str(CLI.with_name("agent-session"))], capture_output=True, text=True, check=True,
+            env={**self.env, "CLAUDE_CODE_SESSION_ID": "parent", "CODEX_THREAD_ID": "child"},
+        ).stdout
+        self.assertRegex(out, r"^- セッション: codex · child · \S+\n  - 起動元: claude · parent · \S+\n$")
 
     def test_ids_differ_by_content(self):
         self.assertNotEqual(self.add("x"), self.add("y"))

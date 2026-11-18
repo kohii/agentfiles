@@ -37,8 +37,9 @@
 - skill や CLAUDE.md 等で指示されていることはユーザー承認不要。force-push もやって OK だが慎重に判断する
 # claude
 - Sandbox 内では次が必ず失敗する。最初から Sandbox 外で実行する
-  - `gh`、`gcloud`、`sentry`、`open`、SSH 経由の `git fetch/push`、Docker / Testcontainers、`playwright-cli`、E2E テスト
+  - `gh`、`gcloud`、`sentry`、`open`、リモートと通信する `git`、Docker / Testcontainers、`playwright-cli`、E2E テスト
   - `.env*` や `.idea/` を追跡している repo で作業ツリーを書き換える `git`（`worktree add`・`rebase`・`checkout`・`reset`）。途中で失敗すると作業ツリーが半端に残る
+  - セッションを起動したディレクトリの外に書き込むコマンド
 # claude-cloud
 
 ## Claude Code on the web
@@ -55,8 +56,8 @@
 
 - プロジェクトディレクトリ直下に `CLAUDE.local.md` があったら読む
 - 作業者としてのサブエージェントには model = luna、effort = xhigh を使う（レビュアーは sol medium）
-- 外部サービスの情報は MCP で取る。ブラウザやアプリの画面操作は、MCP で届かないときだけにする
-- `gh`・`sentry`・SSH 経由の `git fetch/push` は Sandbox 内では失敗する。最初から Sandbox 外で実行する
+- 外部サービスは、skill が指定する CLI か MCP で扱う。ブラウザやアプリの画面操作は、それらで届かないときだけにする
+- `gh`・`sentry`・リモートと通信する `git`、index や ref を書き換える `git`（`add`・`commit`・`merge`・`restore` など）は Sandbox 内では失敗する。最初から Sandbox 外で実行する
 
 # cursor
 

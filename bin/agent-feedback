@@ -23,6 +23,8 @@ import contextlib
 import datetime
 import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import os
 import subprocess
 import sys
@@ -88,10 +90,16 @@ def find(entries: list[str], prefix: str) -> int:
 
 
 def detect_harness() -> tuple[str, str | None]:
+    # 親子で環境変数を継いだときの判定は agent-session に任せる
+    path = str(Path(__file__).resolve().parent / "agent-session")
+    agent_session = importlib.util.module_from_spec(importlib.util.spec_from_loader(
+        "agent_session", importlib.machinery.SourceFileLoader("agent_session", path)))
+    agent_session.__spec__.loader.exec_module(agent_session)
+    session = agent_session.current()
+    if session:
+        return session[0], session[1]
     if os.environ.get("CLAUDECODE"):
-        return "claude", os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if os.environ.get("CODEX_THREAD_ID"):
-        return "codex", os.environ["CODEX_THREAD_ID"]
+        return "claude", None
     return "unknown", None
 
 

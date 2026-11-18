@@ -95,20 +95,28 @@ if [ "$REPORT_FILE" = "-" ]; then
 fi
 
 ## Helper: get HEAD commit SHA from a PR number. Sets LIST_FLAGS=(--commit SHA).
-## Returns 0 on success, 1 if PR not found or SHA unavailable.
+## Returns 0 on success, 1 if PR not found or SHA unavailable (gh's error in PR_ERROR).
+PR_ERROR=""
 resolve_pr_commit() {
     local pr_num="$1"
     local pr_json commit
-    pr_json=$(gh pr view "$pr_num" ${REPO_ARG+"${REPO_ARG[@]}"} --json headRefOid 2>/dev/null || true)
-    if [ -z "$pr_json" ]; then
-        return 1
-    fi
-    commit=$(echo "$pr_json" | jq -r '.headRefOid // empty')
+    pr_json=$(gh pr view "$pr_num" ${REPO_ARG+"${REPO_ARG[@]}"} --json headRefOid 2>"$GH_CI_CACHE_DIR/stderr" || true)
+    PR_ERROR=$(tr '\n' ' ' < "$GH_CI_CACHE_DIR/stderr")
+    commit=$(echo "${pr_json:-null}" | jq -r '.headRefOid // empty')
     if [ -z "$commit" ]; then
         return 1
     fi
     LIST_FLAGS=(--commit "$commit")
     return 0
+}
+
+## Same, but exits with gh's error when the PR cannot be resolved. Without a repo
+## (-R, a PR URL or OWNER/REPO#N), gh picks it from the current directory.
+require_pr_commit() {
+    if ! resolve_pr_commit "$1"; then
+        echo "Error: could not get HEAD commit for PR $1: ${PR_ERROR:-no headRefOid}" >&2
+        exit 1
+    fi
 }
 
 ## Helper: find PR for a branch, then resolve to its HEAD commit SHA.
@@ -152,11 +160,8 @@ resolve_target() {
             repo_name="${BASH_REMATCH[2]}"
             pr_num="${BASH_REMATCH[3]}"
             REPO_ARG=(--repo "$owner/$repo_name")
-            if resolve_pr_commit "$pr_num"; then
-                return
-            fi
-            echo "Error: could not get HEAD commit for PR $pr_num" >&2
-            exit 1
+            require_pr_commit "$pr_num"
+            return
         fi
         # owner/repo#number
         if [[ "$TARGET" =~ ^([^/]+)/([^#]+)#([0-9]+)$ ]]; then
@@ -164,11 +169,8 @@ resolve_target() {
             repo_name="${BASH_REMATCH[2]}"
             pr_num="${BASH_REMATCH[3]}"
             REPO_ARG=(--repo "$owner/$repo_name")
-            if resolve_pr_commit "$pr_num"; then
-                return
-            fi
-            echo "Error: could not get HEAD commit for PR $pr_num" >&2
-            exit 1
+            require_pr_commit "$pr_num"
+            return
         fi
         # Numeric: large → run ID, small → PR number
         if [[ "$TARGET" =~ ^[0-9]+$ ]]; then
@@ -177,11 +179,8 @@ resolve_target() {
                 return
             fi
             pr_num="$TARGET"
-            if resolve_pr_commit "$pr_num"; then
-                return
-            fi
-            echo "Error: could not get HEAD commit for PR $pr_num" >&2
-            exit 1
+            require_pr_commit "$pr_num"
+            return
         fi
         # Commit SHA
         if git rev-parse --verify "$TARGET" 2>/dev/null; then

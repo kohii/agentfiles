@@ -3,7 +3,8 @@
 
 - Write/Edit of Markdown in a git work tree, of HTML outside one, or of a
   visualize / review-map / design-doc page needs technical-writing.
-- Write/Edit of a SKILL.md needs skill-writing.
+- Write/Edit of a skill's Markdown (a SKILL.md, or any .md under a skills
+  directory) needs skill-writing.
 
 A subagent has to load the skill itself: the parent's context is not its own.
 When the transcript cannot be read, the call passes.
@@ -20,7 +21,10 @@ WRITING_MESSAGE = (
     "人に読まれる文章（Markdown・図解）を書く前に technical-writing skill を読む。"
     "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
 )
-SKILL_MESSAGE = "SKILL.md を書く前に skill-writing skill を読む。この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+SKILL_MESSAGE = (
+    "SKILL.md や skills ディレクトリの .md を書く前に skill-writing skill を読む。"
+    "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+)
 VIEWS = {"visualize", "review-map", "design-doc"}  # HTML pages agents write under these directories
 
 
@@ -50,14 +54,22 @@ def is_prose(path):
     return suffix == ".md" and in_work_tree(path)
 
 
+def is_skill(given, path):
+    """A skill's Markdown: SKILL.md, or a .md under a skills directory (~/.claude/skills,
+    .agents/skills, ...). Installed skills are often symlinks, so both spellings count."""
+    in_skills = "skills" in given.parent.parts + path.parent.parts
+    return path.name == "SKILL.md" or (path.suffix.lower() == ".md" and in_skills)
+
+
 def requirements(payload):
     """[(skill, message)] the call needs."""
     file_path = (payload.get("tool_input") or {}).get("file_path")
     if payload.get("tool_name") not in {"Write", "Edit", "MultiEdit"} or not file_path:
         return []
-    path = Path(file_path).expanduser().resolve()
+    given = Path(file_path).expanduser().absolute()
+    path = given.resolve()
     needed = [("technical-writing", WRITING_MESSAGE)] if is_prose(path) else []
-    if path.name == "SKILL.md":
+    if is_skill(given, path):
         needed.append(("skill-writing", SKILL_MESSAGE))
     return needed
 

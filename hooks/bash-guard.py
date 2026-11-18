@@ -6,8 +6,10 @@ This does not inspect external scripts or resolve dynamically built commands.
 
 A PR's draft/ready state carries the "verified" claim for the author's own
 repository. Those PRs are created as drafts; `gh pr ready` needs the PR body to
-have a 検証 section and a checkout report whose `対象:` line names the current
-HEAD, and pushing to a ready PR needs it back in draft first. A pull request
+have a 検証 section and, in its work log, a checkout report on the current HEAD
+with a status line for every checkout item, and pushing to a ready PR needs it
+back in draft first. A body file given to `gh pr create`/`gh pr edit` is checked
+for the report's format once it carries one. A pull request
 from a fork into another owner's repository (head and base are different
 repositories) skips those checks. The guard
 reminds at those moments; it cannot tell whether a report is true.
@@ -49,6 +51,10 @@ SECRET_NAME = re.compile(
     r"(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PAT|API_?KEY|PRIVATE_KEY|SECRET_(?:ACCESS_)?KEY|CREDENTIALS?)",
     re.I,
 )
+ZSH_STATUS_MESSAGE = (
+    "zsh では status は読み取り専用の変数で、代入した時点でコマンド全体が止まる（後続の復元処理なども走らない）。"
+    "rc などの別の名前にする。"
+)
 GH_VALUED_OPTIONS = {"-R", "--repo", "--hostname"}
 # gh sorts remotes so upstream wins over github over origin when no default is set.
 REMOTE_RANK = {"upstream": 3, "github": 2, "origin": 1}
@@ -80,6 +86,18 @@ def command_words(node):
 
 def commands(source):
     return (command_words(node) for node in command_nodes(source))
+
+
+def assigns_zsh_status(source):
+    if not os.environ.get("SHELL", "").endswith("zsh"):
+        return False
+    pending = [PARSER.parse(source.encode()).root_node]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.named_children)
+        if node.type == "variable_assignment" and node.named_children[0].text == b"status":
+            return True
+    return False
 
 
 def unwrap(args):
@@ -270,17 +288,106 @@ def section(text, title):
     return lines if level else None
 
 
-def report_target(body):
-    """The commit on the checkout report's `対象: <SHA>` line, wherever the body puts the report."""
-    found = re.search(r"^\s*(?:[-*]\s+)?対象\s*[:：]\s*`?([0-9a-f]{7,40})\b", body, re.M)
+REVIEW_LABEL = "レビュー"
+# `- **ラベル**: 問い` or `1. **ラベル**: 手順` in the checkout skill and a repository's .agents/checkout.md.
+ITEM = re.compile(r"^\s*(?:[-*]|\d+\.)\s+\*\*(.+?)\*\*\s*[:：]?\s*(.*)$")
+# `- ラベル[, ラベル]: done|skip|blocked …` in the report; nested lines keep their indent.
+REPORT_LINE = re.compile(r"^(\s*)[-*]\s+([^:：\n]+?)\s*[:：]\s*(done|skip|blocked)(?![A-Za-z])")
+WORK_LOG = re.compile(r"<summary>\s*作業記録\s*</summary>(.*?)(?:</details>|\Z)", re.S)
+REPORT_FORMAT = "書式は checkout skill の「報告」"
+
+
+def work_log(body):
+    """The text of the PR body's folded 作業記録, else None."""
+    found = WORK_LOG.search(body)
     return found.group(1) if found else None
 
 
-def checklist():
-    """The checkout skill's checklist, so the reminder carries the questions themselves."""
+def report_target(log):
+    """The commit on the checkout report's `対象: <SHA>` line."""
+    found = re.search(r"^\s*(?:[-*]\s+)?対象\s*[:：]\s*`?([0-9a-f]{7,40})\b", log, re.M)
+    return found.group(1) if found else None
+
+
+def checkout_items(cwd):
+    """{label: question} the checkout report must cover: the checkout skill's steps and
+    checklist, then the repository's own items in `.agents/checkout.md`."""
     skill = ROOT / "skills/shared/checkout/SKILL.md"
-    lines = section(skill.read_text(), "チェックリスト") if skill.is_file() else None
-    return "\n".join(["", "checkout のチェックリスト:", *(lines or [])]).rstrip()
+    text = skill.read_text() if skill.is_file() else ""
+    lines = (section(text, "品質確認") or []) + (section(text, "チェックリスト") or [])
+    top = git_output(cwd, "rev-parse", "--show-toplevel") if cwd else None
+    local = Path(top, ".agents/checkout.md") if top else None
+    if local and local.is_file():
+        lines += local.read_text().splitlines()
+    items = {}
+    for line in lines:
+        found = ITEM.match(line)
+        if found:
+            items.setdefault(found.group(1), found.group(2))
+    return items
+
+
+def checklist(cwd):
+    """The items themselves, so the reminder carries the questions."""
+    lines = [f"- {label}: {question}" for label, question in checkout_items(cwd).items()]
+    return "\n".join(["", "", "checkout の項目:", *lines]).rstrip()
+
+
+def report_problems(log, items, ready=False, session=None):
+    """What the checkout report in the work log lacks.
+
+    Every item needs a status line, and the review line needs nested lines, one per
+    review round, at least one of which counts its findings. On ready nothing may be
+    blocked and `session` (the session marking the PR ready) needs its own line.
+    """
+    problems, reported, review, review_rounds = [], set(), None, []
+    rounds = None  # the lines nested under the review line while reading them
+    for line in log.splitlines():
+        if re.match(r"[-*]\s", line):
+            rounds = None
+        found = REPORT_LINE.match(line)
+        if ready and found and found.group(3) == "blocked":
+            problems.append(f"blocked が残っている: {line.strip()}")
+        if not found or found.group(1):
+            if rounds is not None and line.strip():
+                rounds.append(line)
+            continue
+        labels = {label.strip() for label in re.split(r"[,、]", found.group(2))}
+        reported |= labels
+        if REVIEW_LABEL in labels:
+            review = found.group(3)
+            rounds = review_rounds = []
+    if review == "skip":
+        problems.append(f"{REVIEW_LABEL}は skip しない。review-fix-loop skill でレビューする")
+    elif review == "done" and not any(re.search(r"\d+\s*件", line) for line in review_rounds):
+        problems.append(f"{REVIEW_LABEL}の行の下に、レビュー 1 回ごとに `指摘 N 件` を書いたネストした行が無い")
+    missing = [f"  - {label}: {question}" for label, question in items.items() if label not in reported]
+    if missing:
+        problems.append("`- <ラベル>: done|skip|blocked` の行が無い項目:\n" + "\n".join(missing))
+    sessions = [line for line in log.splitlines() if re.match(r"\s*[-*]\s+セッション\s*[:：]", line)]
+    if ready and session and not any(session in line for line in sessions):
+        problems.append(
+            f"ready にするこのセッション ({session}) の `- セッション:` 行が無い。"
+            "ready は自分で checkout を終えたセッションが行う")
+    return problems
+
+
+def body_file_violation(path, cwd):
+    """A body file whose work log has a checkout report must follow its format."""
+    if not path or path == "-" or cwd is None:
+        return None
+    try:
+        body = expand(path, cwd).read_text()
+    except OSError:
+        return None  # gh will report the missing file.
+    log = work_log(body)
+    if log is None or report_target(log) is None:
+        return None  # A draft may not carry the report, which starts with `対象:`, yet.
+    problems = report_problems(log, checkout_items(cwd))
+    if not problems:
+        return None
+    return f"{path} の作業記録の checkout の報告が足りない（{REPORT_FORMAT}）:\n" + "\n".join(
+        f"- {problem}" for problem in problems)
 
 
 def gh_json(cwd, *args):
@@ -396,46 +503,57 @@ def flagged(args, *names):
     return None
 
 
-def ready_violation(cwd, selector):
+def ready_violation(cwd, selector, session=None, body=None):
     """`gh pr ready` claims HEAD is verified: the PR body must show it was.
 
-    The body needs a 検証 section for readers and a checkout report whose
-    `対象:` line names HEAD. A cross-repository PR is one opened from a fork into
-    another owner's repository. That PR body follows the upstream, so neither is required.
+    The body needs a 検証 section for readers and, in its work log, a checkout
+    report on HEAD that covers every item. A cross-repository PR is one opened from
+    a fork into another owner's repository. That PR body follows the upstream, so
+    neither is required. `body` replaces the body on GitHub when the same command
+    line updates it with `gh pr edit --body-file` before `gh pr ready`.
     """
     pr = gh_json(cwd, "pr", "view", *selector, "--json", "body,isCrossRepository")
     if pr is None:
         return None  # gh pr ready itself will report why.
     if pr.get("isCrossRepository"):
         return None
-    if section(pr["body"], "検証") is None:
+    body = pr["body"] if body is None else body
+    log = work_log(body)
+    if section(body, "検証") is None or log is None:
         return (
             "ready は検証済みの宣言。checkout skill を実行し、PR 本文に「## 検証」節と、"
-            "報告を入れた作業記録を書いてから ready にする（書式は pr-rule skill）。" + checklist()
+            "報告を入れた作業記録を書いてから ready にする（書式は pr-rule skill）。" + checklist(cwd)
         )
+    problems = report_problems(log, checkout_items(cwd), ready=True, session=session)
     head = git_output(cwd, "rev-parse", "HEAD") or ""
-    target = report_target(pr["body"])
+    target = report_target(log)
     if not target:
-        return (
-            f"PR 本文の作業記録に `対象: <HEAD の SHA>` の行が無い（{cwd} の HEAD は {head[:10]}）。"
-            "この hook は gh pr ready の実行前に GitHub 上の本文を読むので、本文の更新は ready より先に別のコマンドで済ませる。"
-            + checklist()
-        )
-    if git_output(cwd, "rev-parse", "--verify", f"{target}^{{commit}}") != head:
-        return (
-            f"作業記録の対象 ({target}) が {cwd} の HEAD ({head[:10]}) と違う。"
-            "差分の影響を受ける確認をやり直し、PR 本文の対象を HEAD に更新してから ready にする。"
+        problems.insert(0, f"`- 対象: <HEAD の SHA>` の行が無い（{cwd} の HEAD は {head[:10]}）")
+    elif git_output(cwd, "rev-parse", "--verify", f"{target}^{{commit}}") != head:
+        problems.insert(0, (
+            f"対象 ({target}) が {cwd} の HEAD ({head[:10]}) と違う。"
+            "差分の影響を受ける確認をやり直し、対象を HEAD に更新する。"
             "別の worktree で検証したなら、コマンドの先頭で `cd <worktree> &&` する"
-            "（Codex の exec_command の workdir は hook に渡らない）。" + checklist()
-        )
-    return None
+            "（Codex の exec_command の workdir は hook に渡らない）"))
+    if not problems:
+        return None
+    return (
+        f"PR 本文の作業記録が checkout の報告として足りない（{REPORT_FORMAT}）:\n"
+        + "\n".join(f"- {problem}" for problem in problems)
+    )
 
 
-def violation(source, cwd, depth=0):
+def violation(source, cwd, session=None, depth=0):
+    """The reason to stop `source`, or None. `session` is the hook payload's session id."""
     if depth > 8:
         return None
     if leaks_secret(source):
         return SECRET_MESSAGE
+    if depth == 0 and assigns_zsh_status(source):
+        return ZSH_STATUS_MESSAGE
+    # Earlier commands on the same line run first: `gh pr ready --undo && git push`
+    # and `gh pr edit --body-file f && gh pr ready` are in order.
+    undone, edited_body = False, None
     for words in commands(source):
         args = unwrap(words)
         if not args:
@@ -447,7 +565,7 @@ def violation(source, cwd, depth=0):
         if name in {"bash", "sh", "zsh"}:
             for i, option in enumerate(args[:-1]):
                 if re.fullmatch(r"-[^-]*c[^-]*", option):
-                    reason = violation(args[i + 1], cwd, depth + 1)
+                    reason = violation(args[i + 1], cwd, session, depth + 1)
                     if reason:
                         return reason
                     break
@@ -469,7 +587,7 @@ def violation(source, cwd, depth=0):
                 names_paths = "--" in args or {"--ours", "--theirs"} & set(before_paths)
                 if not names_paths or changes_branch:
                     return WORKTREE_MESSAGE
-            if args[0] == "push" and not {"-d", "--delete"} & set(args):
+            if args[0] == "push" and not undone and not {"-d", "--delete"} & set(args):
                 if git_cwd is None:
                     return UNKNOWN_CWD_MESSAGE
                 pr = open_pr(git_cwd)
@@ -480,7 +598,7 @@ def violation(source, cwd, depth=0):
                     )
             if alias:
                 expanded = alias[1:] if alias.startswith("!") else "git " + alias
-                reason = violation(expanded + " " + shlex.join(args[1:]), cwd, depth + 1)
+                reason = violation(expanded + " " + shlex.join(args[1:]), cwd, session, depth + 1)
                 if reason:
                     return reason
         if name != "gh":
@@ -503,19 +621,32 @@ def violation(source, cwd, depth=0):
         ):
             return WORKTREE_MESSAGE
         rest = args[2:]
-        if args[:2] == ["pr", "create"]:
-            if not any(a in {"--body-file", "-F"} or a.startswith("--body-file=") for a in rest):
+        if args[:2] in (["pr", "create"], ["pr", "edit"]):
+            body_file = flagged(rest, "--body-file", "-F")
+            if args[1] == "create" and body_file is None:
                 return "PR 本文はファイルに書き、--body-file で渡す。"
+            reason = body_file_violation(body_file, cwd)
+            if reason:
+                return reason
+            if args[1] == "edit" and body_file not in (None, "-") and cwd is not None:
+                try:
+                    edited_body = expand(body_file, cwd).read_text()
+                except OSError:
+                    pass  # gh will report the missing file.
+        if args[:2] == ["pr", "create"]:
             if "--draft" not in rest and "-d" not in rest:
                 if cwd is None:
                     return UNKNOWN_CWD_MESSAGE
                 target = flagged(rest, "--repo", "-R") or repo_flag
                 if not create_is_cross_repository(cwd, target):
                     return DRAFT_MESSAGE
-        if args[:2] == ["pr", "ready"] and "--undo" not in rest:
+        if args[:2] == ["pr", "ready"] and "--undo" in rest:
+            undone = True
+        elif args[:2] == ["pr", "ready"]:
             if cwd is None:
                 return UNKNOWN_CWD_MESSAGE
-            reason = ready_violation(cwd, [a for a in rest if not a.startswith("-")][:1])
+            selector = [a for a in rest if not a.startswith("-")][:1]
+            reason = ready_violation(cwd, selector, session, edited_body)
             if reason:
                 return reason
     return None
@@ -526,7 +657,7 @@ def main():
         return 0
     payload = json.load(sys.stdin)
     source = payload.get("tool_input", {}).get("command", "")
-    reason = violation(source, payload.get("cwd") or os.getcwd())
+    reason = violation(source, payload.get("cwd") or os.getcwd(), payload.get("session_id"))
     if reason:
         print(reason, file=sys.stderr)
         return 2

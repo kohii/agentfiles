@@ -17,6 +17,10 @@ cat > "$TEST_DIR/bin/gh" <<'EOF'
 set -euo pipefail
 
 if [ "$1 $2" = "pr view" ]; then
+    if [ -n "${FAKE_GH_PR_VIEW_ERROR:-}" ]; then
+        echo "$FAKE_GH_PR_VIEW_ERROR" >&2
+        exit 1
+    fi
     echo '{"headRefOid":"abc123"}'
     exit 0
 fi
@@ -227,5 +231,13 @@ if PATH="$TEST_DIR/bin:$PATH" "$BIN_DIR/gh-ci-result" --interval 0 535 536 \
     exit 1
 fi
 grep -F "one target per call" "$TEST_DIR/multi-output.log" >/dev/null
+
+## When the PR cannot be resolved, gh's reason is shown (e.g. the cwd is not a repo)
+if PATH="$TEST_DIR/bin:$PATH" FAKE_GH_PR_VIEW_ERROR="fatal: not a git repository" \
+    "$BIN_DIR/gh-ci-result" --interval 0 535 > "$TEST_DIR/pr-error-output.log" 2>&1; then
+    echo "expected gh-ci-result to fail when the PR cannot be resolved" >&2
+    exit 1
+fi
+grep -F "could not get HEAD commit for PR 535: fatal: not a git repository" "$TEST_DIR/pr-error-output.log" >/dev/null
 
 echo "gh-ci-result tests passed"

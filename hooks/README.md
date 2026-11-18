@@ -24,10 +24,13 @@ Claude Code・Codex・Cursor の hook から呼ぶスクリプト。人が実行
 
 ### PR の節目
 
-PR を ready にすることを「検証済み」の宣言として扱い、その前に checkout skill の品質チェックを求める。検査は最小限で、報告の内容が正しいかは判定しない。
+PR を ready にすることを「検証済み」の宣言として扱い、その前に checkout skill の品質チェックを求める。
 
-- `gh pr create`: `--body-file` を求める（本文の中身は見ない）。自分のリポジトリへの PR では `--draft` も求める
-- `gh pr ready`: GitHub 上の PR 本文に「## 検証」節があり、checkout の報告の `対象: <SHA>` 行（場所は問わない）が HEAD を指していれば通す。無いか古いときは止め、checkout skill のチェックリストをメッセージに入れる
+報告の書式は checkout skill の「報告」にある。どの項目の行が要るかは、checkout skill の太字のラベルと、repo の `.agents/checkout.md` の太字のラベルから決める。
+
+- `gh pr create`: `--body-file` を求める。自分のリポジトリへの PR では `--draft` も求める
+- `gh pr create`・`gh pr edit` の `--body-file`: 作業記録に checkout の報告（`対象:` の行）があれば、全項目の行がそろい、レビューの下に件数を書いた行があることを確かめる。draft の段階なので `blocked` は止めない
+- `gh pr ready`: GitHub 上の PR 本文に「## 検証」節と作業記録があり、checkout の報告が HEAD を対象にし、全項目の行がそろっていれば通す。`blocked` が残っているとき、レビューが skip のとき、ready を実行するセッションの `セッション:` 行が無いときも止める
 - `git push`: 現在のブランチに ready の PR があれば止め、`gh pr ready --undo` で draft に戻すよう求める
 
 fork から出す PR（head と base が別のリポジトリ）には、`--draft` も検証も求めない。
@@ -59,7 +62,7 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 | 編集するファイル | 要る skill |
 |---|---|
 | git 管理下の `.md`、git 管理外の `.html`、`visualize` / `review-map` / `design-doc` ディレクトリの `.html`（`viz-new` と `design-doc` skill の出力先） | `technical-writing` |
-| `SKILL.md` | `skill-writing` |
+| `SKILL.md`、パスに `skills` ディレクトリを含む `.md`（symlink の解決前後のどちらか） | `skill-writing` |
 
 - 通す条件: その会話の transcript に、skill の読み込みか `<skill>/SKILL.md` の Read が記録されている
   - サブエージェントは自分の transcript で判定する。親が読み込んでも、子の文脈には入っていない
@@ -79,9 +82,7 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 
 `writing-lint` は、エージェントが書いた `.md`・`.html` を `technical-writing` skill の規則で検査し、違反箇所を伝えて書き直させる。
 
-- 規則: 機械的に判定でき、誤検出の少ないものだけ。足すときは `writing-lint.py` の `NG` に書く
-  - `checklist.md` が禁じる語（「〜の第一歩」「〜の要」「着弾」「無言で」など）
-  - 見出しと `<title>` に句点を入れない
+- 規則: `checklist.md` が禁じる語（「〜の第一歩」「〜の要」「着弾」「無言で」など）のうち、機械的に判定でき、誤検出の少ないものだけ。足すときは `writing-lint.py` の `NG` に書く
 - 対象外: コードブロック、`<pre>`・`<code>`・`<script>` などの中身、バッククォートや「」で囲んだ部分。引用は表現の紹介であって、その表現を使っているわけではないため
 - 範囲: Edit と `apply_patch` による更新では書いた行だけ、Write と新規作成ではファイル全体
 
