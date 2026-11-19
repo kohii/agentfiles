@@ -12,7 +12,6 @@
 | `hooks/` | ハーネスの hook から呼ぶスクリプト（[hooks/README.md](hooks/README.md)） |
 | `bin/` | 複数の skill や常時指示から使うコマンドと、人が使うコマンド（[bin/README.md](bin/README.md)） |
 | `assets/viz/` | 図解の HTML が使う共通の CSS・JS |
-| `PRINCIPLES.md` | skill・指示・hook を作る・直す前に読む原則 |
 | `THIRD_PARTY_NOTICES.md` | 他の作品をもとにした skill と、もとの作品のライセンス |
 
 ## 入れ方

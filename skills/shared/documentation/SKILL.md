@@ -11,4 +11,4 @@ description: README・docs などリポジトリに残すドキュメントを�
 - **作業用の文書はリポジトリに置かない**: 設計メモ・移行計画・抽出物など作業が終われば役目を終える文書は `agent-workdir` の下に置く
 - **主読者は AI。トークン数の少ない表現を選ぶ**: 例: `[architecture.md](docs/architecture.md)` → `docs/architecture.md`
 
-ここに書くのは何を載せるかの基準。文章表現と推敲手順は `technical-writing` skill に従う。
+ここに書くのは何を載せるかの基準。文章表現と推敲手順は `technical-writing` skill に従う。AGENTS.md・CLAUDE.md・skill など、エージェントが自動で読む指示は `instruction-writing` skill に従う。

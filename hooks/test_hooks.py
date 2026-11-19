@@ -373,21 +373,22 @@ class SkillGuardTests(unittest.TestCase):
     def test_a_skill_waits_for_both_skills(self):
         edit = self.payload(self.repo / "skills/x/SKILL.md", tool="Edit")
         self.load_skill(self.log)
-        self.assertEqual(skills.violation(edit), skills.SKILL_MESSAGE)
-        self.load_skill(self.log, "skill-writing")
+        self.assertEqual(skills.violation(edit), skills.INSTRUCTION_MESSAGE)
+        self.load_skill(self.log, "instruction-writing")
         self.assertIsNone(skills.violation(edit))
 
-    def test_markdown_under_skills_waits_for_skill_writing(self):
+    def test_instructions_wait_for_instruction_writing(self):
         installed = self.dir / "home/.claude/skills"
         installed.mkdir(parents=True)
         (installed / "x").symlink_to(self.repo / "src/x")  # resolves outside any skills directory
         targets = [self.repo / ".agents/skills/x/references/a.md", self.dir / "home/.codex/skills/x/b.md",
-                   installed / "x/c.md", self.dir / "SKILL.md"]
+                   installed / "x/c.md", self.dir / "SKILL.md",
+                   self.repo / "AGENTS.md", self.repo / "pkg/CLAUDE.md", self.dir / "home/.claude/CLAUDE.md"]
         self.load_skill(self.log)  # Markdown in a repo needs technical-writing too
         for path in targets:
-            self.assertEqual(skills.violation(self.payload(path)), skills.SKILL_MESSAGE, path)
+            self.assertEqual(skills.violation(self.payload(path)), skills.INSTRUCTION_MESSAGE, path)
         self.assertIsNone(skills.violation(self.payload(self.repo / "skills/x/run.py")))
-        self.load_skill(self.log, "skill-writing")
+        self.load_skill(self.log, "instruction-writing")
         for path in targets:
             self.assertIsNone(skills.violation(self.payload(path)), path)
 

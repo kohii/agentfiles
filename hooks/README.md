@@ -62,7 +62,7 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 | 編集するファイル | 要る skill |
 |---|---|
 | git 管理下の `.md`、git 管理外の `.html`、`visualize` / `review-map` / `design-doc` ディレクトリの `.html`（`viz-new` と `design-doc` skill の出力先） | `technical-writing` |
-| `SKILL.md`、パスに `skills` ディレクトリを含む `.md`（symlink の解決前後のどちらか） | `skill-writing` |
+| `AGENTS.md`・`CLAUDE.md`・`CLAUDE.local.md`・`SKILL.md`、パスに `skills` ディレクトリを含む `.md`（symlink の解決前後のどちらか） | `instruction-writing` |
 
 - 通す条件: その会話の transcript に、skill の読み込みか `<skill>/SKILL.md` の Read が記録されている
   - サブエージェントは自分の transcript で判定する。親が読み込んでも、子の文脈には入っていない

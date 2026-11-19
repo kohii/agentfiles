@@ -3,8 +3,8 @@
 
 - Write/Edit of Markdown in a git work tree, of HTML outside one, or of a
   visualize / review-map / design-doc page needs technical-writing.
-- Write/Edit of a skill's Markdown (a SKILL.md, or any .md under a skills
-  directory) needs skill-writing.
+- Write/Edit of an agent's instructions (AGENTS.md, CLAUDE.md, a SKILL.md, or
+  any .md under a skills directory) needs instruction-writing.
 
 A subagent has to load the skill itself: the parent's context is not its own.
 When the transcript cannot be read, the call passes.
@@ -21,11 +21,13 @@ WRITING_MESSAGE = (
     "人に読まれる文章（Markdown・図解）を書く前に technical-writing skill を読む。"
     "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
 )
-SKILL_MESSAGE = (
-    "SKILL.md や skills ディレクトリの .md を書く前に skill-writing skill を読む。"
+INSTRUCTION_MESSAGE = (
+    "エージェントへの指示（AGENTS.md・CLAUDE.md・SKILL.md・skills ディレクトリの .md）を書く前に"
+    " instruction-writing skill を読む。"
     "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
 )
 VIEWS = {"visualize", "review-map", "design-doc"}  # HTML pages agents write under these directories
+INSTRUCTION_FILES = {"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "SKILL.md"}
 
 
 def loaded(skill):
@@ -54,11 +56,11 @@ def is_prose(path):
     return suffix == ".md" and in_work_tree(path)
 
 
-def is_skill(given, path):
-    """A skill's Markdown: SKILL.md, or a .md under a skills directory (~/.claude/skills,
-    .agents/skills, ...). Installed skills are often symlinks, so both spellings count."""
+def is_instruction(given, path):
+    """An agent's instructions: a file a harness loads by name, or a .md under a skills directory
+    (~/.claude/skills, .agents/skills, ...). Installed skills are often symlinks, so both spellings count."""
     in_skills = "skills" in given.parent.parts + path.parent.parts
-    return path.name == "SKILL.md" or (path.suffix.lower() == ".md" and in_skills)
+    return path.name in INSTRUCTION_FILES or (path.suffix.lower() == ".md" and in_skills)
 
 
 def requirements(payload):
@@ -69,8 +71,8 @@ def requirements(payload):
     given = Path(file_path).expanduser().absolute()
     path = given.resolve()
     needed = [("technical-writing", WRITING_MESSAGE)] if is_prose(path) else []
-    if is_skill(given, path):
-        needed.append(("skill-writing", SKILL_MESSAGE))
+    if is_instruction(given, path):
+        needed.append(("instruction-writing", INSTRUCTION_MESSAGE))
     return needed
 
 
