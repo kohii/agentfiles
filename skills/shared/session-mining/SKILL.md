@@ -67,7 +67,7 @@ description: 過去の Claude Code / Codex セッション（jsonl）を走査�
 | `candidate_target` | 反映先候補のパス。低確信なら `null` |
 | `confidence` | `low` / `medium` / `high` |
 
-`suggested_layer` は解決手段の強い順（構造 → 自動検出 → 自動実行 → ドキュメント → エージェントへの指示・記憶）に対応する。
+`suggested_layer` は解決手段の確実な順（構造 → 自動検出 → 自動実行 → ドキュメント → エージェントへの指示・記憶）に対応する。
 
 ## ガードレール
 

@@ -9,7 +9,8 @@ description: 開発の節目（PR を ready にする前など）で必ず実行
 
 1. **レビュー**: `review-fix-loop` skill でコードレビューを行う
 2. 下記チェックリストを 1 つずつ確認する。repo に `.agents/checkout.md` があれば、そこに同じ形（`- **ラベル**: 問い`）で書かれた repo 固有の項目も確認する
-3. **文章**: 変更したコメント・ドキュメント・PR 説明を `technical-writing` skill で見直す。読者の理解・判断・操作に必要な情報を保ち、冗長な記述を削る
+3. **コメント**: `code-comment-review` skill で差分のコードコメントを見直す
+4. **文章**: 変更した文書・PR 説明を `technical-writing` skill で見直す。読者の理解・判断・操作に必要な情報を保ち、冗長な記述を削る
 
 ## チェックリスト
 
@@ -40,7 +41,7 @@ PR の作業記録（`pr-rule` skill）にそのまま入れられる形で書�
   - consult (codex, 2 回目): 指摘 0 件
 - 動作確認: done — <証拠>
 - テスト, 文書: skip — <理由>
-- 文章: done
+- 文章: done — <見直した対象と直したこと>
 ```
 
 - 太字のラベル（repo 固有の項目を含む）ごとに、`- <ラベル>: done|skip|blocked` で始まる行を書く。done には証拠、skip（やらない）と blocked（必要なのに未済）には理由を添える。証拠の強さは `evidence` skill を参照。同じ理由の skip はラベルを `,` で並べて 1 行にしてよい

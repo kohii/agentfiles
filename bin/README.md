@@ -34,7 +34,7 @@ agent-instructions path               # 生成元のパスを出力する
 
 ## 今のセッション
 
-`agent-session` は、今動いているエージェントのセッションを出す。引数なしで pr-rule skill の作業記録に貼る行を、`--id` でハーネスとセッション ID を出す。`agent-feedback` の見出しも同じ判定を使う。子のハーネスは親の環境変数を継ぐので、Claude Code と Codex の両方の ID があれば、transcript の始まりが新しいほうを今のセッション、古いほうを起動元とする。作業記録の行には起動元も添える。
+`agent-session` は、今動いているエージェントのセッションを出す。出力は pr-rule skill の作業記録に貼る行で、`agent-feedback` の見出しも同じ判定を使う。子のハーネスは親の環境変数を継ぐので、Claude Code と Codex の両方の ID があれば、transcript の始まりが新しいほうを今のセッション、古いほうを起動元とする。作業記録の行には起動元も添える。
 
 検証: `python3 -m unittest discover -s tests -p test_agent_feedback.py`
 

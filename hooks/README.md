@@ -29,7 +29,7 @@ PR を ready にすることを「検証済み」の宣言として扱い、そ�
 報告の書式は checkout skill の「報告」にある。どの項目の行が要るかは、checkout skill の太字のラベルと、repo の `.agents/checkout.md` の太字のラベルから決める。
 
 - `gh pr create`: `--body-file` を求める。自分のリポジトリへの PR では `--draft` も求める
-- `gh pr create`・`gh pr edit` の `--body-file`: 作業記録に checkout の報告（`対象:` の行）があれば、全項目の行がそろい、レビューの下に件数を書いた行があることを確かめる。draft の段階なので `blocked` は止めない
+- `gh pr create`・`gh pr edit` の `--body-file`: 作業記録に checkout の報告（`対象:` の行）があれば、全項目の行がそろい、レビューの下に件数を書いた行と code-review の行（件数か skip の理由を書く）があることを確かめる。draft の段階なので `blocked` は止めない
 - `gh pr ready`: GitHub 上の PR 本文に「## 検証」節と作業記録があり、checkout の報告が HEAD を対象にし、全項目の行がそろっていれば通す。`blocked` が残っているとき、レビューが skip のとき、ready を実行するセッションの `セッション:` 行が無いときも止める
 - `git push`: 現在のブランチに ready の PR があれば止め、`gh pr ready --undo` で draft に戻すよう求める
 
@@ -80,9 +80,9 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 
 ## 文章の検査
 
-`writing-lint` は、エージェントが書いた `.md`・`.html` を `technical-writing` skill の規則で検査し、違反箇所を伝えて書き直させる。
+`writing-lint` は、エージェントが書いた `.md`・`.html` から `technical-writing` skill が避ける表現を探し、見つけた箇所を伝えて書き直させる。
 
-- 規則: `checklist.md` が禁じる語（「〜の第一歩」「〜の要」「着弾」「無言で」など）のうち、機械的に判定でき、誤検出の少ないものだけ。足すときは `writing-lint.py` の `NG` に書く
+- 規則: 機械的に判定でき、誤検出の少ないものだけ。足すときは `writing-lint.py` の `NG` に書く
 - 対象外: コードブロック、`<pre>`・`<code>`・`<script>` などの中身、バッククォートや「」で囲んだ部分。引用は表現の紹介であって、その表現を使っているわけではないため
 - 範囲: Edit と `apply_patch` による更新では書いた行だけ、Write と新規作成ではファイル全体
 

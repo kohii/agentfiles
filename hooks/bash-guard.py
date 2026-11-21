@@ -294,7 +294,12 @@ ITEM = re.compile(r"^\s*(?:[-*]|\d+\.)\s+\*\*(.+?)\*\*\s*[:：]?\s*(.*)$")
 # `- ラベル[, ラベル]: done|skip|blocked …` in the report; nested lines keep their indent.
 REPORT_LINE = re.compile(r"^(\s*)[-*]\s+([^:：\n]+?)\s*[:：]\s*(done|skip|blocked)(?![A-Za-z])")
 WORK_LOG = re.compile(r"<summary>\s*作業記録\s*</summary>(.*?)(?:</details>|\Z)", re.S)
-REPORT_FORMAT = "書式は checkout skill の「報告」"
+# A report that misses steps suggests the agent has drifted from the skills, not just the format.
+REPORT_REDO = "checkout skill と、そこで使う skill を読み直し、抜けた手順を実行してから報告を直す"
+
+
+def report_violation(heading, problems):
+    return f"{heading}:\n" + "\n".join(f"- {problem}" for problem in problems) + f"\n\n{REPORT_REDO}"
 
 
 def work_log(body):
@@ -333,12 +338,26 @@ def checklist(cwd):
     return "\n".join(["", "", "checkout の項目:", *lines]).rstrip()
 
 
+CODE_REVIEW_LINE = re.compile(r"^\s*[-*]\s+/?code-review\b(.*)$")
+
+
+def code_review_problems(rounds):
+    """review-fix-loop runs code-review alongside consult; skipping it needs a reason."""
+    lines = [(line, found.group(1)) for line in rounds if (found := CODE_REVIEW_LINE.match(line))]
+    if not lines:
+        return [f"{REVIEW_LABEL}の下に code-review の行が無い"]
+    return [f"code-review の行に件数も skip の理由も無い: {line.strip()}"
+            for line, text in lines
+            if not re.search(r"\d+\s*件", text) and not re.search(r"\bskip(?![A-Za-z])\W*\w", text)]
+
+
 def report_problems(log, items, ready=False, session=None):
     """What the checkout report in the work log lacks.
 
     Every item needs a status line, and the review line needs nested lines, one per
-    review round, at least one of which counts its findings. On ready nothing may be
-    blocked and `session` (the session marking the PR ready) needs its own line.
+    review round, at least one of which counts its findings, plus a code-review line.
+    On ready nothing may be blocked and `session` (the session marking the PR ready)
+    needs its own line.
     """
     problems, reported, review, review_rounds = [], set(), None, []
     rounds = None  # the lines nested under the review line while reading them
@@ -359,8 +378,10 @@ def report_problems(log, items, ready=False, session=None):
             rounds = review_rounds = []
     if review == "skip":
         problems.append(f"{REVIEW_LABEL}は skip しない。review-fix-loop skill でレビューする")
-    elif review == "done" and not any(re.search(r"\d+\s*件", line) for line in review_rounds):
-        problems.append(f"{REVIEW_LABEL}の行の下に、レビュー 1 回ごとに `指摘 N 件` を書いたネストした行が無い")
+    elif review == "done":
+        if not any(re.search(r"\d+\s*件", line) for line in review_rounds):
+            problems.append(f"{REVIEW_LABEL}の行の下に、レビュー 1 回ごとに `指摘 N 件` を書いたネストした行が無い")
+        problems += code_review_problems(review_rounds)
     missing = [f"  - {label}: {question}" for label, question in items.items() if label not in reported]
     if missing:
         problems.append("`- <ラベル>: done|skip|blocked` の行が無い項目:\n" + "\n".join(missing))
@@ -386,8 +407,7 @@ def body_file_violation(path, cwd):
     problems = report_problems(log, checkout_items(cwd))
     if not problems:
         return None
-    return f"{path} の作業記録の checkout の報告が足りない（{REPORT_FORMAT}）:\n" + "\n".join(
-        f"- {problem}" for problem in problems)
+    return report_violation(f"{path} の作業記録の checkout の報告が足りない", problems)
 
 
 def gh_json(cwd, *args):
@@ -537,10 +557,7 @@ def ready_violation(cwd, selector, session=None, body=None):
             "（Codex の exec_command の workdir は hook に渡らない）"))
     if not problems:
         return None
-    return (
-        f"PR 本文の作業記録が checkout の報告として足りない（{REPORT_FORMAT}）:\n"
-        + "\n".join(f"- {problem}" for problem in problems)
-    )
+    return report_violation("PR 本文の作業記録が checkout の報告として足りない", problems)
 
 
 def violation(source, cwd, session=None, depth=0):

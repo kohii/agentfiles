@@ -181,7 +181,7 @@ class PrStateGateTests(unittest.TestCase):
         target = target or self.git("rev-parse", "HEAD")
         if items is None:
             items = ["- 目的, 設計, 簡潔さ, 差分: done — 差分を読み直した",
-                     "- 動作確認: done — 「検証」節参照", "- 規約、文章: done", "- テスト: skip — 設定だけの変更",
+                     "- 動作確認: done — 「検証」節参照", "- 規約、コメント、文章: done", "- テスト: skip — 設定だけの変更",
                      "- 文書: skip"]
         return "\n".join([line.format(target), review, *items])
 
@@ -253,6 +253,19 @@ class PrStateGateTests(unittest.TestCase):
         self.pr_body(review="- レビュー: done\n  - code-review: skip — 小さい\n- メモ: 指摘 3 件")
         self.assertIn("`指摘 N 件`", guard.violation("gh pr ready", self.repo))
 
+    def test_ready_needs_code_review_counted_or_skipped_with_a_reason(self):
+        consult = "- レビュー: done\n  - consult (codex): 指摘 2 件\n"
+        for line in ["", "  - code-review: skip", "  - code-review: skip。", "  - code-review: skipped",
+                     "  - code-review: done"]:
+            self.pr_body(review=consult + line)
+            reason = guard.violation("gh pr ready", self.repo)
+            self.assertIn("code-review の行", reason, line)
+            self.assertIn("を読み直し", reason)  # a missed step means the skills have faded
+        for line in ["  - code-review (high): 指摘 0 件", "  - /code-review: skip（typo の修正だけ）",
+                     "  - code-review: skip。typo の修正だけのため", "  - code-review 10 件"]:
+            self.pr_body(review=consult + line)
+            self.assertIsNone(guard.violation("gh pr ready", self.repo), line)
+
     def test_ready_needs_the_items_of_the_repository_checklist(self):
         (self.repo / ".agents").mkdir()
         (self.repo / ".agents/checkout.md").write_text(
@@ -285,6 +298,7 @@ class PrStateGateTests(unittest.TestCase):
         reason = guard.violation(create, self.repo)
         self.assertIn(".kohii/PR_BODY.md の作業記録", reason)
         self.assertIn("`指摘 N 件`", reason)
+        self.assertIn("を読み直し", reason)
         self.assertNotIn("blocked が残っている", reason)  # a draft may be blocked
         self.assertEqual(reason, guard.violation("gh pr edit 12 -F .kohii/PR_BODY.md", self.repo))
         body_file.write_text(self.pr_body())

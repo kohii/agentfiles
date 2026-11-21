@@ -3,6 +3,8 @@
 The following skills are translated or adapted from pstack
 (https://github.com/cursor/plugins/tree/main/pstack):
 
+- skills/shared/code-comment-review
+- skills/shared/code-comments
 - skills/shared/create-formal-verification-skill
 - skills/shared/maintain-formal-verification-skill
 - skills/shared/debugging

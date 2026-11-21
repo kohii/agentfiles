@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check agent-written Markdown / HTML for expressions technical-writing forbids.
+"""Check agent-written Markdown / HTML for expressions technical-writing advises against.
 
-Only rules with few false positives: NG expressions from the checklist. Code
-and text quoted in 「」 are skipped, since quoting an expression mentions it
-rather than uses it.
+Only patterns that can be matched with few false positives. Code and text
+quoted in 「」 are skipped, since quoting an expression mentions it rather
+than uses it.
 
 With file arguments, prints issues and exits 1. Without, runs as a PostToolUse
 hook of Claude Code, Codex or Cursor and hands the issues back to the agent.
