@@ -9,6 +9,7 @@ The following skills are translated or adapted from pstack
 - skills/shared/maintain-formal-verification-skill
 - skills/shared/debugging
 - skills/shared/evidence
+- skills/shared/pr-rule (PR body sections only)
 - skills/shared/software-design
 
 ```

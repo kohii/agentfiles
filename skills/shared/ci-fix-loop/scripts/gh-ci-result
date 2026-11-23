@@ -11,6 +11,10 @@ POLL_INTERVAL="${GH_CI_POLL_INTERVAL:-30}"
 # Right after a push, GitHub may not have registered any run yet. Wait this long
 # for runs to appear before giving up with CI_STATUS=no_runs (exit 2).
 NO_RUNS_GRACE="${GH_CI_NO_RUNS_GRACE:-300}"
+# While only a PR's runs from before it was marked ready are there, some with
+# every job skipped, wait this long for the runs that marking it ready starts
+# before taking the skipped runs as the result.
+READY_RUNS_GRACE="${GH_CI_READY_RUNS_GRACE:-90}"
 # How long gh may keep failing (network, rate limit) before giving up with CI_STATUS=error.
 GH_FAILURE_GRACE="${GH_CI_FAILURE_GRACE:-600}"
 REPO_ARG=()
@@ -94,12 +98,14 @@ if [ "$REPORT_FILE" = "-" ]; then
     REPORT_FILE=""
 fi
 
-## Helper: get HEAD commit SHA from a PR number. Sets LIST_FLAGS=(--commit SHA).
+## Helper: get HEAD commit SHA from a PR number. Sets LIST_FLAGS=(--commit SHA) and PR_NUM.
 ## Returns 0 on success, 1 if PR not found or SHA unavailable (gh's error in PR_ERROR).
 PR_ERROR=""
+PR_NUM=""
 resolve_pr_commit() {
     local pr_num="$1"
     local pr_json commit
+    PR_NUM="$pr_num"
     pr_json=$(gh pr view "$pr_num" ${REPO_ARG+"${REPO_ARG[@]}"} --json headRefOid 2>"$GH_CI_CACHE_DIR/stderr" || true)
     PR_ERROR=$(tr '\n' ' ' < "$GH_CI_CACHE_DIR/stderr")
     commit=$(echo "${pr_json:-null}" | jq -r '.headRefOid // empty')
@@ -203,6 +209,21 @@ resolve_target() {
 
 resolve_target
 
+## A workflow can skip every job while the PR is a draft, and such a run reads
+## as completed. Right after the PR is marked ready, before the run that starts
+## shows up, it would pass for the result. The latest ready_for_review time
+## tells those runs apart.
+READY_AT=""
+if [ -n "$PR_NUM" ]; then
+    # gh api takes no --repo; GH_REPO fills in {owner}/{repo}.
+    api_env=()
+    if [ ${#REPO_ARG[@]} -gt 0 ]; then
+        api_env=("GH_REPO=${REPO_ARG[1]}")
+    fi
+    READY_AT=$(env ${api_env[@]+"${api_env[@]}"} gh api --paginate "repos/{owner}/{repo}/issues/$PR_NUM/events" \
+        --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1 || true)
+fi
+
 # Each workflow is judged by its latest run for the commit: a run cancelled
 # because a later one replaced it (e.g. on ready_for_review) is not a failure.
 LATEST='group_by([.workflowName, .event]) | map(max_by(.createdAt)) | .[]'
@@ -220,6 +241,7 @@ jobs_finished() {
 ## Poll until all runs are completed (exits immediately if already all completed)
 echo "Checking GitHub Actions runs (poll every ${POLL_INTERVAL}s until all completed)..." >&2
 no_runs_waited=0
+draft_runs_waited=0
 gh_failing_for=0
 while true; do
     if [ ${#RUN_IDS[@]} -gt 0 ]; then
@@ -267,6 +289,20 @@ while true; do
             continue
         fi
         in_progress=$(echo "$runs_json" | jq -r '[.[] | select(.status != "completed")] | length')
+        # Wait only while every run predates the ready time: runs appear within
+        # seconds of it, and where no workflow runs on ready_for_review, the
+        # skipped runs stand as the result once the grace is over.
+        awaiting_ready_runs=false
+        if [ -n "$READY_AT" ] && [ "$draft_runs_waited" -lt "$READY_RUNS_GRACE" ]; then
+            awaiting_ready_runs=$(echo "$runs_json" | jq --arg ready "$READY_AT" \
+                "any($LATEST; .conclusion == \"skipped\" and .createdAt < \$ready) and all(.[]; .createdAt < \$ready)")
+        fi
+        if [ "$awaiting_ready_runs" = true ]; then
+            echo "  Only runs from before the PR was marked ready, some with every job skipped; waiting for runs it starts..." >&2
+            sleep "$POLL_INTERVAL"
+            draft_runs_waited=$((draft_runs_waited + (POLL_INTERVAL > 0 ? POLL_INTERVAL : 1)))
+            continue
+        fi
         if [ "$in_progress" -eq 0 ]; then
             # Run IDs are numbers, so word splitting is safe.
             # shellcheck disable=SC2046
