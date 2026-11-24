@@ -5,6 +5,8 @@
   visualize / review-map / design-doc page needs technical-writing.
 - Write/Edit of an agent's instructions (AGENTS.md, CLAUDE.md, a SKILL.md, or
   any .md under a skills directory) needs instruction-writing.
+- Posting prose through a connector (a page, message, comment or note) needs
+  technical-writing. A short text, such as a one-line reply, passes.
 
 A subagent has to load the skill itself: the parent's context is not its own.
 When the transcript cannot be read, the call passes.
@@ -18,8 +20,8 @@ import sys
 
 
 WRITING_MESSAGE = (
-    "人に読まれる文章（Markdown・図解）を書く前に technical-writing skill を読む。"
-    "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+    "人に読まれる文章（Markdown・図解・コネクタで投稿する文章）を書く前に technical-writing skill を読む。"
+    "この会話ではまだ読んでいない。読んだら同じ操作をやり直す。"
 )
 INSTRUCTION_MESSAGE = (
     "エージェントへの指示（AGENTS.md・CLAUDE.md・SKILL.md・skills ディレクトリの .md）を書く前に"
@@ -28,6 +30,13 @@ INSTRUCTION_MESSAGE = (
 )
 VIEWS = {"visualize", "review-map", "design-doc"}  # HTML pages agents write under these directories
 INSTRUCTION_FILES = {"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "SKILL.md"}
+# Connector tools (mcp__<server>__<tool>) that post text for people: pages, messages, comments, notes.
+POSTS = re.compile(
+    r"mcp__.+__(?:notion-create-pages|notion-update-page|notion-create-comment"
+    r"|slack_send_message(?:_draft)?|slack_schedule_message|slack_(?:create|update)_canvas"
+    r"|save_(?:issue|comment|document|project|status_update)|update_doc|add_issue_note|create_draft)"
+)
+PROSE_LENGTH = 200  # characters; a status change or a one-line reply is shorter
 
 
 def loaded(skill):
@@ -63,9 +72,24 @@ def is_instruction(given, path):
     return path.name in INSTRUCTION_FILES or (path.suffix.lower() == ".md" and in_skills)
 
 
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
 def requirements(payload):
     """[(skill, message)] the call needs."""
-    file_path = (payload.get("tool_input") or {}).get("file_path")
+    tool_input = payload.get("tool_input") or {}
+    if POSTS.fullmatch(payload.get("tool_name") or ""):
+        posts_prose = any(len(text) >= PROSE_LENGTH for text in strings(tool_input))
+        return [("technical-writing", WRITING_MESSAGE)] if posts_prose else []
+    file_path = tool_input.get("file_path")
     if payload.get("tool_name") not in {"Write", "Edit", "MultiEdit"} or not file_path:
         return []
     given = Path(file_path).expanduser().absolute()

@@ -22,6 +22,10 @@ Claude Code・Codex・Cursor の hook から呼ぶスクリプト。人が実行
 
 ブランチを切り替える `git checkout`・`git switch` と `gh pr checkout` を止め、代わりに worktree を作るコマンドを案内する。
 
+### zsh の特殊変数
+
+zsh で `status`（読み取り専用）や `path`（`PATH` と連動）に代入するコマンドを止める。代入した時点でコマンドが止まったり、後続のコマンドが見つからなくなったりするため。`for` のループ変数も対象。
+
 ### PR の節目
 
 PR を ready にすることを「検証済み」の宣言として扱い、その前に checkout skill の品質チェックを求める。
@@ -30,7 +34,7 @@ PR を ready にすることを「検証済み」の宣言として扱い、そ�
 
 - `gh pr create`: `--body-file` を求める。自分のリポジトリへの PR では `--draft` も求める
 - `gh pr create`・`gh pr edit` の `--body-file`: 作業記録に checkout の報告（`対象:` の行）があれば、全項目の行がそろい、レビューの下に件数を書いた行と code-review の行（件数か skip の理由を書く）があることを確かめる。draft の段階なので `blocked` は止めない
-- `gh pr ready`: GitHub 上の PR 本文に「## 検証」節と作業記録があり、checkout の報告が HEAD を対象にし、全項目の行がそろっていれば通す。`blocked` が残っているとき、レビューが skip のとき、ready を実行するセッションの `セッション:` 行が無いときも止める
+- `gh pr ready`: GitHub 上の PR 本文に「## 検証」節と作業記録があり、checkout の報告が1つだけで HEAD を対象にし、全項目の行がそろっていれば通す。`blocked` が残っているとき、レビューが skip のとき、ready を実行するセッションの `セッション:` 行が無いときも止める
 - `git push`: 現在のブランチに ready の PR があれば止め、`gh pr ready --undo` で draft に戻すよう求める
 
 fork から出す PR（head と base が別のリポジトリ）には、`--draft` も検証も求めない。
@@ -57,12 +61,13 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 
 ## skill ガード
 
-`skill-guard` は、Claude Code がファイルを書く前に呼ぶ。読み忘れやすい skill を、それが要る編集の前に読ませる。
+`skill-guard` は、Claude Code がファイルを書く前と、コネクタ（MCP）のツールを使う前に呼ぶ。読み忘れやすい skill を、それが要る操作の前に読ませる。
 
-| 編集するファイル | 要る skill |
+| 操作 | 要る skill |
 |---|---|
 | git 管理下の `.md`、git 管理外の `.html`、`visualize` / `review-map` / `design-doc` ディレクトリの `.html`（`viz-new` と `design-doc` skill の出力先） | `technical-writing` |
 | `AGENTS.md`・`CLAUDE.md`・`CLAUDE.local.md`・`SKILL.md`、パスに `skills` ディレクトリを含む `.md`（symlink の解決前後のどちらか） | `instruction-writing` |
+| コネクタでのページ・メッセージ・コメントの投稿（`POSTS` のツール）。200字に満たない短い文は除く | `technical-writing` |
 
 - 通す条件: その会話の transcript に、skill の読み込みか `<skill>/SKILL.md` の Read が記録されている
   - サブエージェントは自分の transcript で判定する。親が読み込んでも、子の文脈には入っていない

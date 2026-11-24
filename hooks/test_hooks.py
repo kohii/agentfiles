@@ -112,14 +112,17 @@ class GuardTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIsNone(guard.violation(source, ROOT))
 
-    def test_zsh_status_assignment_is_rejected(self):
+    def test_zsh_special_variable_assignment_is_rejected(self):
         with mock.patch.dict(os.environ, SHELL="/bin/zsh"):
             for source in ["make; status=$?; git restore f", "status=1 true", "x && status=0"]:
-                self.assertEqual(guard.violation(source, ROOT), guard.ZSH_STATUS_MESSAGE, source)
-            for source in ["rc=$?", 'echo "status=1"', "bash -c 'status=1; echo $status'", "git status"]:
+                self.assertIn("zsh では status は", guard.violation(source, ROOT), source)
+            for source in ["for path in a/*.md; do rg x $path; done", "path=(/bin)", "f() { local path=x; }"]:
+                self.assertIn("zsh では path は", guard.violation(source, ROOT), source)
+            for source in ["rc=$?", 'echo "status=1"', "bash -c 'status=1; echo $status'", "git status",
+                           "for file in a/*.md; do echo $file; done", "pathname=x", "echo $path"]:
                 self.assertIsNone(guard.violation(source, ROOT), source)
         with mock.patch.dict(os.environ, SHELL="/bin/bash"):
-            self.assertIsNone(guard.violation("status=1", ROOT))
+            self.assertIsNone(guard.violation("status=1; for path in a; do :; done", ROOT))
 
     def test_command_after_heredoc_is_checked(self):
         self.assertEqual(guard.violation(
@@ -237,6 +240,18 @@ class PrStateGateTests(unittest.TestCase):
         (self.bindir / "gh").write_text("#!/bin/bash\nexit 4\n")
         self.assertIsNone(guard.violation("gh pr ready", self.repo))  # gh pr ready will fail itself
 
+    def test_ready_reads_the_pr_of_the_named_repository(self):
+        self.pr_body()
+        self.assertIsNone(guard.violation("gh pr ready 12 -R me/other", self.repo))
+        self.assertIsNone(guard.violation("gh pr ready --repo=me/other 12", self.repo))
+        self.assertIsNone(guard.violation("gh -R me/other pr ready 12", self.repo))
+        self.assertEqual(self.calls.read_text().splitlines(),
+                         ["pr view 12 --repo me/other --json body,isCrossRepository"] * 3)
+
+    def test_ready_needs_a_single_report(self):
+        self.pr_body(report=self.report(target="0000000") + "\n" + self.report())
+        self.assertIn("報告が2つある", guard.violation("gh pr ready", self.repo))
+
     def test_ready_needs_a_status_line_for_every_checkout_item(self):
         self.pr_body(items=["- 目的: done", "- Checkout:", "  - 動作確認: done — E2E で確認"])
         reason = guard.violation("gh pr ready", self.repo)
@@ -346,6 +361,11 @@ class PrStateGateTests(unittest.TestCase):
         body_file.write_text(self.pr_body())
         (self.bindir / "view").write_text(json.dumps({"body": "## 目的\n\nまだ\n"}))
         self.assertIsNone(guard.violation("gh pr edit --body-file .kohii/PR_BODY.md && gh pr ready", self.repo))
+        folder = shlex.quote(str(body_file.parent))
+        self.assertIsNone(guard.violation(
+            f"S={folder}; gh pr edit --body-file $S/PR_BODY.md >/dev/null && gh pr ready", self.repo))
+        self.assertIsNone(guard.violation(
+            f"S={folder} && gh pr edit -F ${{S}}/PR_BODY.md && gh pr ready", self.repo))
         self.assertIn("「## 検証」節", guard.violation("gh pr ready && gh pr edit -F .kohii/PR_BODY.md", self.repo))
 
     def test_unresolvable_directory_blocks_only_gated_commands(self):
@@ -415,6 +435,25 @@ class SkillGuardTests(unittest.TestCase):
         self.load_skill(self.log)
         for path in targets:
             self.assertIsNone(skills.violation(self.payload(path, tool="Edit")), path)
+
+    def test_posting_prose_through_a_connector_waits_for_the_skill(self):
+        def post(tool, **tool_input):
+            return {"tool_name": tool, "tool_input": tool_input, "transcript_path": str(self.log)}
+        report = "## 原因\n\n" + "調べた結果をまとめる。" * 30
+        posts = [post("mcp__claude_ai_Notion__notion-create-pages", pages=[{"content": report}]),
+                 post("mcp__claude_ai_Slack__slack_send_message", channel_id="C1", message=report),
+                 post("mcp__claude_ai_Linear__save_comment", issueId="X-1", body=report),
+                 post("mcp__sentry__add_issue_note", issueId="1", note=report)]
+        for payload in posts:
+            self.assertEqual(skills.violation(payload), skills.WRITING_MESSAGE, payload["tool_name"])
+        for payload in [post("mcp__claude_ai_Linear__save_issue", id="X-1", state="Done"),
+                        post("mcp__claude_ai_Slack__slack_send_message", channel_id="C1", message="了解です"),
+                        post("mcp__claude_ai_Figma__use_figma", code=report),
+                        post("mcp__claude_ai_Notion__notion-fetch", id=report)]:
+            self.assertIsNone(skills.violation(payload), payload)
+        self.load_skill(self.log)
+        for payload in posts:
+            self.assertIsNone(skills.violation(payload), payload["tool_name"])
 
     def test_other_edits_pass(self):
         for path in [self.repo / "main.py", self.repo / "page.html", self.dir / "scratch.md"]:

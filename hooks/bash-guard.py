@@ -51,10 +51,11 @@ SECRET_NAME = re.compile(
     r"(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PAT|API_?KEY|PRIVATE_KEY|SECRET_(?:ACCESS_)?KEY|CREDENTIALS?)",
     re.I,
 )
-ZSH_STATUS_MESSAGE = (
-    "zsh では status は読み取り専用の変数で、代入した時点でコマンド全体が止まる（後続の復元処理なども走らない）。"
-    "rc などの別の名前にする。"
-)
+# zsh variables an agent picks as an ordinary name: assigning one breaks the rest of the command.
+ZSH_SPECIAL = {
+    "status": "読み取り専用の変数で、代入した時点でコマンド全体が止まる（後続の復元処理なども走らない）",
+    "path": "PATH と連動する配列で、代入すると PATH が置き換わり、後続のコマンドが見つからなくなる",
+}
 GH_VALUED_OPTIONS = {"-R", "--repo", "--hostname"}
 # gh sorts remotes so upstream wins over github over origin when no default is set.
 REMOTE_RANK = {"upstream": 3, "github": 2, "origin": 1}
@@ -88,15 +89,38 @@ def commands(source):
     return (command_words(node) for node in command_nodes(source))
 
 
-def assigns_zsh_status(source):
-    if not os.environ.get("SHELL", "").endswith("zsh"):
-        return False
+def nodes(source):
     pending = [PARSER.parse(source.encode()).root_node]
     while pending:
         node = pending.pop()
-        pending.extend(node.named_children)
-        if node.type == "variable_assignment" and node.named_children[0].text == b"status":
-            return True
+        pending.extend(reversed(node.named_children))
+        yield node
+
+
+def zsh_special_violation(source):
+    """Assigning a zsh special variable, directly or as a for loop's variable."""
+    if not os.environ.get("SHELL", "").endswith("zsh"):
+        return None
+    for node in nodes(source):
+        if node.type == "variable_assignment":
+            name = node.named_children[0].text.decode()
+        elif node.type == "for_statement" and node.child_by_field_name("variable"):
+            name = node.child_by_field_name("variable").text.decode()
+        else:
+            continue
+        if name in ZSH_SPECIAL:
+            return f"zsh では {name} は{ZSH_SPECIAL[name]}。別の名前にする。"
+    return None
+
+
+def assignments(source):
+    """Variables the line assigns a value without expansions, as in `S=/tmp/x; gh pr edit -F $S/body.md`."""
+    found = {}
+    for node in nodes(source):
+        value = node.child_by_field_name("value") if node.type == "variable_assignment" else None
+        if value is not None and not re.search(r"[$`]", value.text.decode()):
+            found[node.child_by_field_name("name").text.decode()] = literal(value)
+    return found
     return False
 
 
@@ -240,7 +264,11 @@ def leaks_secret(source):
     )
 
 
-def expand(path, cwd):
+def expand(path, cwd, variables=None):
+    """`variables` (from assignments()) take precedence over the environment."""
+    if variables:
+        path = re.sub(r"\$(?:\{(\w+)\}|(\w+))",
+                      lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), path)
     return Path(cwd, os.path.expanduser(os.path.expandvars(path)))
 
 
@@ -308,9 +336,12 @@ def work_log(body):
     return found.group(1) if found else None
 
 
+TARGET_LINE = re.compile(r"^\s*(?:[-*]\s+)?対象\s*[:：]\s*`?([0-9a-f]{7,40})\b", re.M)
+
+
 def report_target(log):
     """The commit on the checkout report's `対象: <SHA>` line."""
-    found = re.search(r"^\s*(?:[-*]\s+)?対象\s*[:：]\s*`?([0-9a-f]{7,40})\b", log, re.M)
+    found = TARGET_LINE.search(log)
     return found.group(1) if found else None
 
 
@@ -360,6 +391,11 @@ def report_problems(log, items, ready=False, session=None):
     needs its own line.
     """
     problems, reported, review, review_rounds = [], set(), None, []
+    reports = len(TARGET_LINE.findall(log))
+    if reports > 1:
+        # Which report is current is ambiguous, and the checks below would mix them.
+        problems.append(f"checkout の報告が{reports}つある。作業記録には最新の報告を1つだけ置く"
+                        "（やり直したら追記せずに書き換える）")
     rounds = None  # the lines nested under the review line while reading them
     for line in log.splitlines():
         if re.match(r"[-*]\s", line):
@@ -393,12 +429,12 @@ def report_problems(log, items, ready=False, session=None):
     return problems
 
 
-def body_file_violation(path, cwd):
+def body_file_violation(path, cwd, variables=None):
     """A body file whose work log has a checkout report must follow its format."""
     if not path or path == "-" or cwd is None:
         return None
     try:
-        body = expand(path, cwd).read_text()
+        body = expand(path, cwd, variables).read_text()
     except OSError:
         return None  # gh will report the missing file.
     log = work_log(body)
@@ -566,11 +602,12 @@ def violation(source, cwd, session=None, depth=0):
         return None
     if leaks_secret(source):
         return SECRET_MESSAGE
-    if depth == 0 and assigns_zsh_status(source):
-        return ZSH_STATUS_MESSAGE
+    reason = zsh_special_violation(source) if depth == 0 else None
+    if reason:
+        return reason
     # Earlier commands on the same line run first: `gh pr ready --undo && git push`
     # and `gh pr edit --body-file f && gh pr ready` are in order.
-    undone, edited_body = False, None
+    undone, edited_body, variables = False, None, assignments(source)
     for words in commands(source):
         args = unwrap(words)
         if not args:
@@ -642,12 +679,12 @@ def violation(source, cwd, session=None, depth=0):
             body_file = flagged(rest, "--body-file", "-F")
             if args[1] == "create" and body_file is None:
                 return "PR 本文はファイルに書き、--body-file で渡す。"
-            reason = body_file_violation(body_file, cwd)
+            reason = body_file_violation(body_file, cwd, variables)
             if reason:
                 return reason
             if args[1] == "edit" and body_file not in (None, "-") and cwd is not None:
                 try:
-                    edited_body = expand(body_file, cwd).read_text()
+                    edited_body = expand(body_file, cwd, variables).read_text()
                 except OSError:
                     pass  # gh will report the missing file.
         if args[:2] == ["pr", "create"]:
@@ -662,8 +699,10 @@ def violation(source, cwd, session=None, depth=0):
         elif args[:2] == ["pr", "ready"]:
             if cwd is None:
                 return UNKNOWN_CWD_MESSAGE
-            selector = [a for a in rest if not a.startswith("-")][:1]
-            reason = ready_violation(cwd, selector, session, edited_body)
+            selector = [a for i, a in enumerate(rest)
+                        if not a.startswith("-") and (i == 0 or rest[i - 1] not in GH_VALUED_OPTIONS)][:1]
+            repo = flagged(rest, "--repo", "-R") or repo_flag
+            reason = ready_violation(cwd, selector + (["--repo", repo] if repo else []), session, edited_body)
             if reason:
                 return reason
     return None

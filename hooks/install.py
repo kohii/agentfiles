@@ -18,7 +18,7 @@ import sys
 HOOKS = {
     "claude": [
         ("PreToolUse", "Bash", "bash-guard"),
-        ("PreToolUse", "Write|Edit|MultiEdit", "skill-guard"),
+        ("PreToolUse", "Write|Edit|MultiEdit|mcp__.*", "skill-guard"),
         ("PreToolUse", "AskUserQuestion", "language-guard"),
         ("Stop", None, "language-guard"),
         ("PostToolUse", "Write|Edit|MultiEdit", "writing-lint"),
