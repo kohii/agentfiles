@@ -8,6 +8,10 @@
 - Posting prose through a connector (a page, message, comment or note) needs
   technical-writing. A short text, such as a one-line reply, passes.
 
+A Bash command writes a Markdown file when it redirects to it, tees to it or
+edits it in place with sed/perl. A command that runs a script writing files
+counts as writing every Markdown path it names.
+
 A subagent has to load the skill itself: the parent's context is not its own.
 When the transcript cannot be read, the call passes.
 """
@@ -37,6 +41,12 @@ POSTS = re.compile(
     r"|save_(?:issue|comment|document|project|status_update)|update_doc|add_issue_note|create_draft)"
 )
 PROSE_LENGTH = 200  # characters; a status change or a one-line reply is shorter
+MD_PATH = r"""[^\s'"`|;&<>()]+\.md\b"""
+SHELL_WRITES = re.compile(
+    rf"""(?:>>?|\btee(?:\s+-a)?)\s*['"]?({MD_PATH})"""
+    rf"""|\b(?:sed|perl)\s+(?:[^|;&\n]*?\s)?-\w*i\b[^|;&\n]*?\s['"]?({MD_PATH})"""
+)
+SCRIPT_WRITES = re.compile(r"""write_text\(|\.write\(|open\([^)]*['"][wa]\+?['"]""")
 
 
 def loaded(skill):
@@ -83,21 +93,36 @@ def strings(value):
             yield from strings(item)
 
 
+def bash_writes(command, cwd):
+    """The Markdown files a Bash command writes."""
+    paths = [m.group(1) or m.group(2) for m in SHELL_WRITES.finditer(command)]
+    if SCRIPT_WRITES.search(command):
+        paths += re.findall(MD_PATH, command)
+    return [Path(cwd) / Path(p).expanduser() for p in dict.fromkeys(paths)]
+
+
 def requirements(payload):
     """[(skill, message)] the call needs."""
+    tool = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input") or {}
-    if POSTS.fullmatch(payload.get("tool_name") or ""):
+    if POSTS.fullmatch(tool):
         posts_prose = any(len(text) >= PROSE_LENGTH for text in strings(tool_input))
         return [("technical-writing", WRITING_MESSAGE)] if posts_prose else []
-    file_path = tool_input.get("file_path")
-    if payload.get("tool_name") not in {"Write", "Edit", "MultiEdit"} or not file_path:
+    if tool == "Bash":
+        targets = bash_writes(tool_input.get("command") or "", payload.get("cwd") or ".")
+    elif tool in {"Write", "Edit", "MultiEdit"} and tool_input.get("file_path"):
+        targets = [Path(tool_input["file_path"]).expanduser()]
+    else:
         return []
-    given = Path(file_path).expanduser().absolute()
-    path = given.resolve()
-    needed = [("technical-writing", WRITING_MESSAGE)] if is_prose(path) else []
-    if is_instruction(given, path):
-        needed.append(("instruction-writing", INSTRUCTION_MESSAGE))
-    return needed
+    needed = {}
+    for target in targets:
+        given = target.absolute()
+        path = given.resolve()
+        if is_prose(path):
+            needed.setdefault("technical-writing", WRITING_MESSAGE)
+        if is_instruction(given, path):
+            needed.setdefault("instruction-writing", INSTRUCTION_MESSAGE)
+    return list(needed.items())
 
 
 def transcript(payload):

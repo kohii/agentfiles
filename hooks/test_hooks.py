@@ -185,7 +185,7 @@ class PrStateGateTests(unittest.TestCase):
         if items is None:
             items = ["- 目的, 設計, 簡潔さ, 差分: done — 差分を読み直した",
                      "- 動作確認: done — 「検証」節参照", "- 規約、コメント、文章: done", "- テスト: skip — 設定だけの変更",
-                     "- 文書: skip"]
+                     "- 文書, design doc: skip — 判断を含まない"]
         return "\n".join([line.format(target), review, *items])
 
     def pr_body(self, report=None, **kwargs):
@@ -454,6 +454,31 @@ class SkillGuardTests(unittest.TestCase):
         self.load_skill(self.log)
         for payload in posts:
             self.assertIsNone(skills.violation(payload), payload["tool_name"])
+
+    def test_bash_writes_to_markdown_wait_for_the_skill(self):
+        def bash(command):
+            return {"tool_name": "Bash", "tool_input": {"command": command},
+                    "cwd": str(self.repo), "transcript_path": str(self.log)}
+        writes = ["cat > docs/notes.md <<'EOF'\n# メモ\nEOF",
+                  "echo '- 追記' >> README.md",
+                  "printf x | tee -a CHANGELOG.md",
+                  "sed -i '' 's/古い/新しい/' README.md",
+                  "perl -pi -e 's/^- 対象: TODO$/- 対象: abc/' .kohii/PR_BODY.md",
+                  "python3 - <<'EOF'\np = '.kohii/PR_BODY.md'\ns = open(p).read()\nopen(p, 'w').write(s)\nEOF",
+                  f"python3 -c \"from pathlib import Path; Path('{self.repo}/README.md').write_text('x')\""]
+        for command in writes:
+            self.assertEqual(skills.violation(bash(command)), skills.WRITING_MESSAGE, command)
+        instruction = bash("sed -i '' 's/a/b/' skills/x/SKILL.md")
+        self.assertEqual(skills.violation(instruction), skills.WRITING_MESSAGE)
+        reads = ["cat README.md", "sed -n 1,20p README.md | grep -i 節", "git diff -- README.md > /dev/null",
+                 "python3 - <<'EOF'\nprint(open('README.md').read())\nEOF",
+                 "cat README.md > /tmp/copy.md", "jq . a.json > out.json"]
+        for command in reads:
+            self.assertIsNone(skills.violation(bash(command)), command)
+        self.load_skill(self.log)
+        for command in writes:
+            self.assertIsNone(skills.violation(bash(command)), command)
+        self.assertEqual(skills.violation(instruction), skills.INSTRUCTION_MESSAGE)
 
     def test_other_edits_pass(self):
         for path in [self.repo / "main.py", self.repo / "page.html", self.dir / "scratch.md"]:

@@ -275,6 +275,17 @@ while true; do
         gh_failing_for=0
         total=$(echo "${runs_json:-[]}" | jq -r 'length')
         if [ "$total" -eq 0 ]; then
+            # A PR with merge conflicts gets no pull_request runs: say so instead of waiting out the grace.
+            mergeable=""
+            if [ -n "$PR_NUM" ]; then
+                mergeable=$(gh pr view "$PR_NUM" ${REPO_ARG+"${REPO_ARG[@]}"} --json mergeable -q .mergeable 2>/dev/null || true)
+            fi
+            if [ "$mergeable" = CONFLICTING ]; then
+                echo "CI_STATUS=no_runs"
+                echo "CI_FAILURE_REPORT_PATH="
+                echo "CI_FAILURE_SUMMARY=PR #$PR_NUM has merge conflicts (mergeable=CONFLICTING); CI does not run until they are resolved."
+                exit 2
+            fi
             # Zero runs is not success: the push may not have registered runs yet.
             if [ "$no_runs_waited" -ge "$NO_RUNS_GRACE" ]; then
                 echo "No runs registered after ${NO_RUNS_GRACE}s; giving up." >&2

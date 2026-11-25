@@ -18,8 +18,7 @@ description: ユーザーから依頼された開発を主担当として進め�
   - 本筋の変更を単純にできる整頓や不具合修正を PR として先に出す。本筋の変更に不要なもの（途中で気づいた不具合や整頓）は混ぜずに後で出す
 - 大きな作業の場合は、適切な粒度の実装タスクを切り出してサブエージェントに実行させる（`delegate` skill）
 - `pr-rule` skill で draft PR を作る
-- PR ごとに `checkout` skill で品質保証を行い、ready にする
-- プロダクト判断や設計判断を含む PR は、`design-doc` skill で design doc を作成する
+- PR ごとに `checkout` skill で品質保証と design doc の作成を行い、ready にする
 
 重要な方針判断が未決なら、調査・試作で判断材料を揃えてユーザーに確認する。
 

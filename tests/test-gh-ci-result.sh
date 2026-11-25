@@ -21,6 +21,10 @@ if [ "$1 $2" = "pr view" ]; then
         echo "$FAKE_GH_PR_VIEW_ERROR" >&2
         exit 1
     fi
+    if [[ "$*" == *"--json mergeable"* ]]; then
+        echo "${FAKE_GH_MERGEABLE:-MERGEABLE}"
+        exit 0
+    fi
     echo '{"headRefOid":"abc123"}'
     exit 0
 fi
@@ -142,6 +146,19 @@ if [ "$no_runs_exit" -ne 2 ]; then
     exit 1
 fi
 grep -F "CI_STATUS=no_runs" "$no_runs_output_file" >/dev/null
+
+## A PR with merge conflicts gets no runs: report the conflict as the reason
+conflict_output_file="$TEST_DIR/conflict-output.log"
+set +e
+PATH="$TEST_DIR/bin:$PATH" FAKE_GH_NO_RUNS=1 FAKE_GH_MERGEABLE=CONFLICTING GH_CI_NO_RUNS_GRACE=5 \
+    "$BIN_DIR/gh-ci-result" --interval 0 535 > "$conflict_output_file" 2>&1
+conflict_exit=$?
+set -e
+if [ "$conflict_exit" -ne 2 ]; then
+    echo "expected exit 2 for a conflicting PR, got $conflict_exit" >&2
+    exit 1
+fi
+grep -F "CI_FAILURE_SUMMARY=PR #535 has merge conflicts" "$conflict_output_file" >/dev/null
 
 ## A transient gh failure while polling must not be reported as no_runs
 flaky_script="$TEST_DIR/flaky-run-list"

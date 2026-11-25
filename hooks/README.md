@@ -63,6 +63,8 @@ fork から出す PR（head と base が別のリポジトリ）には、`--draf
 
 `skill-guard` は、Claude Code がファイルを書く前と、コネクタ（MCP）のツールを使う前に呼ぶ。読み忘れやすい skill を、それが要る操作の前に読ませる。
 
+Bash で `.md` に書くコマンド（リダイレクト・`tee`・`sed -i` / `perl -i`）も、ファイルの書き込みとして扱う。ファイルを書くスクリプト（`open(..., 'w')`・`write_text` など）を含むコマンドは、そこに出てくる `.md` のパスすべてを書くものとみなす。
+
 | 操作 | 要る skill |
 |---|---|
 | git 管理下の `.md`、git 管理外の `.html`、`visualize` / `review-map` / `design-doc` ディレクトリの `.html`（`viz-new` と `design-doc` skill の出力先） | `technical-writing` |
