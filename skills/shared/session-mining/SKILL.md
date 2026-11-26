@@ -1,6 +1,7 @@
 ---
 name: session-mining
 description: 過去の Claude Code / Codex セッション（jsonl）を走査し、繰り返し発生した課題パターンを findings JSONL として抽出する。ユーザー発言だけを索引化する scripts/user-turns.py も持つ。
+disable-model-invocation: true
 ---
 
 # Session Mining

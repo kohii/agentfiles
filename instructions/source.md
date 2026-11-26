@@ -8,10 +8,15 @@
 ## 基本的な作業スタイル
 
 - ユーザーから開発を依頼された主担当は `dev-playbook` skill で進める
+
 # claude codex cursor
+
 - Git ブランチの切り替えの代わりに worktree を使う
+
 # claude-cloud
+
 - セッションに割り当てられたブランチで作業する。worktree は使わない
+
 # common
 
 ## 実装規律
@@ -23,8 +28,6 @@
 ## コード品質
 
 - 関数からモジュールまでどの粒度でも、なるべく周囲の文脈を知らなくても単体で成立する部品として作る
-- 複雑さは、シンプルで明確なインターフェイスに隠蔽する
-- I/Fはなるべく汎用寄りにデザインする
 - ロジックは純粋関数に切り出し、テストする
 - 既存の構造を所与の制約とせず、理想形をゼロベースで考え直す
   - 変更量を最小にすることや、互換性を保つことは優先しない
@@ -35,12 +38,15 @@
 ## Note
 
 - skill や CLAUDE.md 等で指示されていることはユーザー承認不要。force-push もやって OK だが慎重に判断する
+
 # claude
+
 - Sandbox 内では次が必ず失敗する。最初から Sandbox 外で実行する
   - `open`、Docker / Testcontainers を使うテスト、E2E テスト
   - `.env*` や `.idea/` を追跡している repo で作業ツリーを書き換える `git`（`rebase`・`checkout`・`reset`）。途中で失敗すると作業ツリーが半端に残る
   - セッションを起動したディレクトリの外に書き込むコマンド
 - 一時ファイルは scratchpad に置く（`$TMPDIR` は Sandbox の内と外で別の場所になる）
+
 # claude-cloud
 
 ## Claude Code on the web

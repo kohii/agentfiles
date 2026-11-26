@@ -1,6 +1,7 @@
 ---
 name: pstack-whats-new
 description: Cursor の pstack プラグインで前回確認後に入った変更を調べ、日本語でレポートする。
+disable-model-invocation: true
 ---
 
 # pstack What's new

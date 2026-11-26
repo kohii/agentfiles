@@ -7,7 +7,7 @@
 | パス | 中身 |
 |---|---|
 | `skills/{shared,claude,codex}/<name>/` | skill。`shared` は Claude と Codex の両方、`claude`・`codex` はそのハーネスだけに配る。その skill だけが使うコマンドは `scripts/` に置く |
-| `instructions/` | 常時読まれる指示。`source.md` が生成元で、`<harness>.md` が生成物（[bin/README.md](bin/README.md) の「常時指示の生成」） |
+| `instructions/` | 常時読まれる指示。`source.md` が生成元で、`<harness>.md` が生成物（[bin/README.md](bin/README.md) の「skill と常時指示の配布」） |
 | `agents/{claude,cursor}/` | サブエージェントの定義 |
 | `hooks/` | ハーネスの hook から呼ぶスクリプト（[hooks/README.md](hooks/README.md)） |
 | `bin/` | 複数の skill や常時指示から使うコマンドと、人が使うコマンド（[bin/README.md](bin/README.md)） |

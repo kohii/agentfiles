@@ -1,6 +1,7 @@
 ---
 name: agent-feedback-triage
 description: agent-feedback の受信箱に溜まった記録を棚卸しし、再発防止策を決めて反映する。
+disable-model-invocation: true
 ---
 受信箱 `~/.local/state/agent-feedback/inbox.md` と、前回以降のセッションログにあるユーザーの発言を突き合わせ、同じ困りごとをまとめて再発防止策案を練る。受信箱はマシンごとに独立しており、このマシンで起きた分と、このマシンが取り込むクラウドのセッションの分が入る。
 
