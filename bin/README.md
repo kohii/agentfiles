@@ -41,6 +41,7 @@ dark mode は `prefers-color-scheme` で切り替わるので、HTML は light �
 - `git wt-path <branch>` は作成先を出す（`--main` でメイン worktree）。worktree を作るコマンドや alias はこれで作成先を決める
 - `git wt-remove [-f] <branch>` は、worktree とローカルブランチを削除する
 - `git wt-prune-merged` は、マージ済みのブランチの linked worktree を一覧する。**`--execute` を付けたときだけ、確認なしで worktree とローカルブランチを削除する**
+  - worktree の場所は `ghq root` の下と `~/orca/workspaces/` の下が対象
   - `--all --execute` で `ghq root` の下の全 repo を定期的に掃除する想定。ログは `${XDG_CACHE_HOME:-~/.cache}/git-wt-prune-merged/` に残る
   - `--pushed` は、マージ前でも、全コミットがローカルの `refs/remotes/origin/<branch>` にあれば削除する。リモートでマージせずに消したブランチは、`git fetch --prune` するまで push 済みに見えるので、コミットを失うことがある
 

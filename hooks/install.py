@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the hooks' Python and register the hooks in Claude Code, Codex and Cursor,
+"""Prepare the hooks' Python and register the hooks in Claude Code, Codex and Grok,
 leaving the hooks other tools registered where they are.
 
 usage: install.py [--python-only | --hooks-only] [--without <hook>]..."""
@@ -27,8 +27,8 @@ HOOKS = {
         ("PreToolUse", "Bash", "bash-guard"),
         ("PostToolUse", "apply_patch", "writing-lint"),  # Codex reports every file edit as apply_patch.
     ],
-    "cursor": [
-        ("postToolUse", "Write", "writing-lint"),
+    "grok": [
+        ("PostToolUse", "Write", "writing-lint"),
     ],
 }
 STATUS = {"bash-guard": "agentfiles: Bash workflow guard", "writing-lint": "agentfiles: writing lint"}  # Codex only
@@ -42,7 +42,7 @@ def settings_path(harness):
     return {
         "claude": Path.home() / ".claude/settings.json",
         "codex": Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "hooks.json",
-        "cursor": Path.home() / ".cursor/hooks.json",
+        "grok": Path.home() / ".grok/hooks/agentfiles.json",
     }[harness]
 
 
@@ -55,8 +55,6 @@ def command(harness, name):
 
 
 def handler(harness, matcher, name):
-    if harness == "cursor":
-        return {"command": command(harness, name), "matcher": matcher, "timeout": 10}
     h = {"type": "command", "command": command(harness, name), "timeout": 10}
     return {**h, "statusMessage": STATUS[name]} if harness == "codex" else h
 
@@ -64,8 +62,6 @@ def handler(harness, matcher, name):
 def register(config, harness, without=()):
     """Make our handlers in `config` exactly those HOOKS lists. Ones already registered keep their place,
     so the file doesn't change and Codex keeps trusting them."""
-    if harness == "cursor":
-        config.setdefault("version", 1)
     hooks = config.setdefault("hooks", {})
     wanted = [entry for entry in HOOKS[harness] if entry[2] not in without]
     found = set()
@@ -81,20 +77,44 @@ def register(config, harness, without=()):
         return False
 
     for event, entries in hooks.items():
-        if harness == "cursor":  # handlers carry their own matcher
-            entries[:] = [h for h in entries if keep(event, h.get("matcher"), h)]
-        else:  # groups of handlers under a matcher
-            for group in entries:
-                group["hooks"] = [h for h in group.get("hooks", []) if keep(event, group.get("matcher"), h)]
-            entries[:] = [g for g in entries if g["hooks"]]
+        for group in entries:
+            group["hooks"] = [h for h in group.get("hooks", []) if keep(event, group.get("matcher"), h)]
+        entries[:] = [g for g in entries if g["hooks"]]
     for event, matcher, name in wanted:
         if (event, matcher, name) in found:
             continue
-        h = handler(harness, matcher, name)
-        if harness != "cursor":
-            h = {**({"matcher": matcher} if matcher else {}), "hooks": [h]}
+        h = {**({"matcher": matcher} if matcher else {}), "hooks": [handler(harness, matcher, name)]}
         hooks.setdefault(event, []).append(h)
     return config
+
+
+def strip_ours(config):
+    """Drop handlers this repo registered, in either the grouped or the flat Cursor shape."""
+    hooks = config.get("hooks")
+    if not isinstance(hooks, dict):
+        return config
+    for event, entries in list(hooks.items()):
+        if not isinstance(entries, list):
+            continue
+        grouped = bool(entries) and isinstance(entries[0], dict) and "hooks" in entries[0]
+        if grouped:
+            for group in entries:
+                if isinstance(group, dict):
+                    group["hooks"] = [h for h in group.get("hooks", []) if not OURS.search(h.get("command", ""))]
+            entries[:] = [g for g in entries if isinstance(g, dict) and g.get("hooks")]
+        else:
+            entries[:] = [
+                h for h in entries if not (isinstance(h, dict) and OURS.search(h.get("command", "")))
+            ]
+        if not entries:
+            del hooks[event]
+    return config
+
+
+def retire_cursor_hooks():
+    path = Path.home() / ".cursor/hooks.json"
+    if path.exists():
+        update(path, strip_ours)
 
 
 def update(path, change):
@@ -136,6 +156,7 @@ def main():
         return
     for harness in HOOKS:
         update(settings_path(harness), lambda config: register(config, harness, args.without))
+    retire_cursor_hooks()
     print("Hooks registered. Codex runs new or changed hooks only after you trust them with /hooks.")
 
 

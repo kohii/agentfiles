@@ -93,11 +93,23 @@ def strings(value):
             yield from strings(item)
 
 
+def script_paths(command):
+    """Markdown paths a script may write: a string literal that is the whole path, or a word of the
+    shell line that starts it (`python3 - a.md <<EOF`, `B=a.md`). A path mentioned in prose the
+    script writes (\"AGENTS.md と照合した\") is neither."""
+    heredoc = command.find("<<")
+    body = command.find("\n", heredoc) if heredoc >= 0 else -1
+    shell = command[:body] if body >= 0 else command
+    words = re.findall(r"""(?:^|[\s=])([^\s'"`|;&<>()=]+\.md)(?=[\s;|&)]|$)""", shell, re.M)
+    literals = [m.group(2) for m in re.finditer(rf"""(['"])({MD_PATH})\1""", command)]
+    return words + literals
+
+
 def bash_writes(command, cwd):
     """The Markdown files a Bash command writes."""
     paths = [m.group(1) or m.group(2) for m in SHELL_WRITES.finditer(command)]
     if SCRIPT_WRITES.search(command):
-        paths += re.findall(MD_PATH, command)
+        paths += script_paths(command)
     return [Path(cwd) / Path(p).expanduser() for p in dict.fromkeys(paths)]
 
 

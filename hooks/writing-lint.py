@@ -6,7 +6,7 @@ quoted in 「」 are skipped, since quoting an expression mentions it rather
 than uses it.
 
 With file arguments, prints issues and exits 1. Without, runs as a PostToolUse
-hook of Claude Code, Codex or Cursor and hands the issues back to the agent.
+hook of Claude Code, Codex or Grok and hands the issues back to the agent.
 """
 
 from html.parser import HTMLParser
@@ -133,14 +133,14 @@ def written_files(payload):
     tool = payload.get("tool_name")
     if tool == "apply_patch":
         return parse_patch(tool_input.get("command") or "", Path(payload.get("cwd") or "."))
-    file_path = tool_input.get("file_path")
+    file_path = tool_input.get("file_path") or tool_input.get("path")
     if not file_path:
         return []
-    if tool == "Edit":
+    if tool in ("Edit", "search_replace", "StrReplace", "hashline_edit"):
         return [(Path(file_path), [tool_input.get("new_string") or ""])]
     if tool == "MultiEdit":
         return [(Path(file_path), [e.get("new_string") or "" for e in tool_input.get("edits") or []])]
-    return [(Path(file_path), None)]  # Write, from Claude Code or Cursor
+    return [(Path(file_path), None)]  # Write, or Grok's write: the file is already on disk
 
 
 def hook(payload):
@@ -152,6 +152,11 @@ def hook(payload):
     if payload.get("cursor_version"):
         # Cursor feeds back only JSON additional_context; exit 2 would mean deny.
         print(json.dumps({"additional_context": message}, ensure_ascii=False))
+        return 0
+    if payload.get("hookEventName"):
+        # Grok reads additionalContext from stdout. A non-zero exit drops it.
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PostToolUse", "additionalContext": message}}, ensure_ascii=False))
         return 0
     print(message, file=sys.stderr)
     return 2

@@ -80,17 +80,28 @@ def session_cwd(path):
     return None
 
 
-def in_repo(cwd, main):
-    # linked worktree は <main>-worktree/<branch>（git wt-add）か <main>/.claude/worktrees/ に置かれる
-    return bool(cwd) and (cwd == main or cwd.startswith(main + "/") or cwd.startswith(main + "-worktree/"))
+def repo_roots(main):
+    """この repo のセッションが起動しうるディレクトリ。
+
+    linked worktree は <main>-worktree/<branch>（git wt-add）か <main>/.claude/worktrees/ に置かれるほか、
+    他のツールが任意の場所に作る。それらは git worktree list で拾う（消えた worktree は拾えない）。
+    """
+    listed = run(["git", "worktree", "list", "--porcelain"], main) or ""
+    paths = [line[len("worktree "):] for line in listed.splitlines() if line.startswith("worktree ")]
+    return [main, main + "-worktree", *paths]
+
+
+def in_repo(cwd, roots):
+    return bool(cwd) and any(cwd == root or cwd.startswith(root + "/") for root in roots)
 
 
 def session_files(main, cutoff):
+    roots = repo_roots(main)
     files = glob.glob(f"{CLAUDE_DIR}/*/*.jsonl") + glob.glob(f"{CODEX_DIR}/**/rollout-*.jsonl", recursive=True)
     for path in sorted(files):
         if "/subagents/" in path or os.path.getmtime(path) < cutoff:
             continue
-        if in_repo(session_cwd(path), main):
+        if in_repo(session_cwd(path), roots):
             yield path
 
 

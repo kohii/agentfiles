@@ -7,7 +7,9 @@ description: consult と code-review でコードレビューを依頼し、指�
 
 1. 次の両方でレビューを依頼する。ユーザーが具体的なモデルやサブエージェントを指定したらそれを使う
    - `consult` skill
-   - `code-review` skill。Codex では Sandbox 外で `claude -p "/code-review"` を実行する（変更が非常に単純で、マージした結果に責任を持てるなら不要。ただしスキップした理由を報告すること）
+   - `code-review` skill（変更が非常に単純で、マージした結果に責任を持てるなら不要。ただしスキップした理由を報告すること）
+     - 対象は PR 番号ではなく、worktree の絶対パスと差分の範囲（`git fetch` してから `origin/main...HEAD`、スタックなら前段のブランチ）で渡す。PR 番号では draft の PR がレビューされず、範囲を省くとセッションを起動したディレクトリや古いローカルの main を基準にされる
+     - Codex では Sandbox 外で、その worktree から `claude -p "/code-review high <対象>"` を実行する
    - 認証・課金・ライセンス・秘密情報や、外部から届く入力を扱う変更では、セキュリティの観点を指定したレビューも足す（Claude Code では `/security-review`）
 2. 指摘をトリアージ
    - 根拠と実害を確認し、どう対応するか決める

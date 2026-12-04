@@ -2,7 +2,7 @@
 # skill を各ハーネスの skill ディレクトリ（~/.claude/skills・~/.codex/skills）に symlink で配る。
 # 取り込み元は、この repo の skills/ と、設定ファイルの [sources] に書いたディレクトリ。
 # どの取り込み元も shared/（Claude と Codex の両方）・claude/・codex/ の下に skill を置く。
-# Cursor は ~/.claude/skills も読むので、配布先に含めない（含めると二重に読まれる）。
+# Grok は ~/.claude/skills も読むので、配布先に含めない（含めると二重に読まれる）。
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,9 +1,9 @@
 # hooks
 
-Claude Code・Codex・Cursor の hook から呼ぶスクリプト。
+Claude Code・Codex・Grok の hook から呼ぶスクリプト。
 
 - `<name>.py` が本体で、`run <name>` が専用の Python（`install.py` が uv で `${XDG_DATA_HOME:-~/.local/share}/agentfiles/hooks-venv` に用意）で起動する。それが無いとき、標準ライブラリだけを使う hook は `python3` で動く
-- `install.py` が、各ハーネスの設定（`~/.claude/settings.json`・`~/.codex/hooks.json`・`~/.cursor/hooks.json`）に hook を登録する。どの hook をどのイベントに登録するかは `HOOKS` で決める。repo の `install.sh` からも実行される
+- `install.py` が、各ハーネスの設定（`~/.claude/settings.json`・`~/.codex/hooks.json`・`~/.grok/hooks/agentfiles.json`）に hook を登録する。どの hook をどのイベントに登録するかは `HOOKS` で決める。repo の `install.sh` からも実行される
   - 他のツールの hook と、登録済みの hook の位置は変えない
   - Claude Code には、repo が HOME の下にあれば `~` からのパスで書く。`settings.json` を複数のマシンで共有しても差分が出ない
   - Codex は、追加・変更した hook を `/hooks` で信頼するまで実行しない
@@ -25,8 +25,10 @@ PR を ready にすることを「検証済み」の宣言として扱う。ど�
 
 - `gh pr create`: `--body-file` を求める。自分の repo への PR では `--draft` も求める
 - `gh pr create`・`gh pr edit` の `--body-file`: checkout の報告があれば、全項目の行とレビューの行がそろっていることを確かめる
-- `gh pr ready`: PR 本文に、HEAD を対象にした checkout の報告が 1 つだけあり、全項目がそろい、`blocked` もレビューの skip も無く、実行中のセッションの `セッション:` 行があれば通す
-- `git push`: 現在のブランチに ready の PR があれば止め、draft に戻すよう求める
+- `gh pr ready`: PR 本文に「検証」節（英語のテンプレートなら「Verification」）と、HEAD を対象にした checkout の報告が 1 つだけあり、全項目がそろい、`blocked` もレビューの skip も無く、実行中のセッションの `セッション:` 行があれば通す
+- `git push`: push 先のブランチ（refspec の宛先、無ければ upstream）に ready の PR があれば止め、draft に戻すよう求める
+
+本文ファイルはコマンドの実行前に読むので、同じ呼び出しの中で書いた内容は検査に反映されない。
 
 fork からの PR と、`gh` が答えられない（オフライン、未認証、PR が無い）ときは通す。
 
@@ -62,5 +64,5 @@ Claude Code が応答を終えるときと AskUserQuestion の前に、英語な
 
 - コードブロック・`<code>` などの中身と、バッククォートや「」で囲んだ部分は検査しない
 - Edit と `apply_patch` では書いた行だけを、Write ではファイル全体を検査する
-- Cursor は exit 2 を deny として扱うので、違反を JSON の `additional_context` で伝える
+- Grok は違反を JSON の `additionalContext` で伝え、exit 0 で戻る。`cursor_version` がある入力は、exit 2 が deny になるので `additional_context` で伝える
 - `hooks/run writing-lint <file>...` で手元のファイルも検査できる

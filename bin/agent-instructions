@@ -8,10 +8,10 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_dir="$(cd "$script_dir/.." && pwd)"
 source_file="$repo_dir/instructions/source.md"
 
-harnesses=(claude codex cursor claude-cloud)
+harnesses=(claude codex grok claude-cloud)
 target_of() {
     case "$1" in
-        claude|codex|cursor|claude-cloud) echo "$repo_dir/instructions/$1.md" ;;
+        claude|codex|grok|claude-cloud) echo "$repo_dir/instructions/$1.md" ;;
         *) echo "unknown harness: $1" >&2; return 2 ;;
     esac
 }

@@ -32,6 +32,7 @@ LATIN = re.compile(r"[A-Za-z]")
 NOT_PROSE = [
     re.compile(r"```.*?(```|\Z)", re.S),
     re.compile(r"`[^`\n]*`"),
+    re.compile(r"「[^」\n]*」"),  # a quoted Japanese name inside an English sentence
     re.compile(r"^\s*>.*$", re.M),
     re.compile(r"^\s*\|.*$", re.M),
     re.compile(r"https?://\S+"),

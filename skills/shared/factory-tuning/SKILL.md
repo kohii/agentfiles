@@ -14,8 +14,8 @@ description: リポジトリをソフトウェアファクトリー化する（�
 ## 材料を集める
 
 - 前回の結果: `<dir>/` の最新の `<YYYY-MM-DD>.md`。特に「次回確かめること」と、先送りした改善候補
-- 指標: `scripts/metrics.py --record <repo>` で今の値を記録し、`--diff` で前回の実行時からの変化を見る。gh を使うので Sandbox 外で実行する。長い推移は `--history`
-- repo にある仕組み: `scripts/scan.py <repo>`
+- 指標: この skill の `scripts/metrics.py --record <repo>` で今の値を記録し、`--diff` で前回の実行時からの変化を見る。gh を使うので Sandbox 外で実行する。長い推移は `--history`
+- repo にある仕組み: この skill の `scripts/scan.py <repo>`
 - 人が手を貸した箇所。改善の一次材料になる
   - agent-feedback の受信箱にある、この repo の記録（`agent-feedback ls` の見出しを ` · ` で区切った 2 番目が repo 名）。本文は `agent-feedback path` のファイルで読む
   - 前回以降に、この repo のセッションで人が打った発言: `scripts/metrics.py --sessions <repo> | xargs -r python3 <session-mining>/scripts/user-turns.py --since <dir>/last-run`（`<session-mining>` は `session-mining` skill のディレクトリ）。ログやスクリーンショットの貼り付け、「動かない」「確認して」、同じ指示の繰り返しを拾い、前後を読んでから扱う

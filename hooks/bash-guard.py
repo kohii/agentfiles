@@ -6,7 +6,7 @@ This does not inspect external scripts or resolve dynamically built commands.
 
 A PR's draft/ready state carries the "verified" claim for the author's own
 repository. Those PRs are created as drafts; `gh pr ready` needs the PR body to
-have a 検証 section and, in its work log, a checkout report on the current HEAD
+have a 検証 (or a template's Verification) section and, in its work log, a checkout report on the current HEAD
 with a status line for every checkout item, and pushing to a ready PR needs it
 back in draft first. A body file given to `gh pr create`/`gh pr edit` is checked
 for the report's format once it carries one. A pull request
@@ -302,14 +302,14 @@ def git_output(cwd, *args):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def section(text, title):
-    """Body lines of the Markdown section headed `title`."""
+def section(text, *titles):
+    """Body lines of the Markdown section headed one of `titles`."""
     lines, level = [], None
     for line in text.splitlines():
         heading = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
         if heading and level and len(heading.group(1)) <= level:
             break
-        if heading and heading.group(2) == title:
+        if heading and heading.group(2) in titles:
             level = len(heading.group(1))
         elif level:
             lines.append(line)
@@ -317,17 +317,24 @@ def section(text, title):
 
 
 REVIEW_LABEL = "レビュー"
+# pr-rule's heading, or the one a repository's PR template (in English) uses for it.
+VERIFICATION_TITLES = ("検証", "Verification")
+FINDINGS = re.compile(r"\d+\s*件|指摘なし")
 # `- **ラベル**: 問い` or `1. **ラベル**: 手順` in the checkout skill and a repository's .agents/checkout.md.
 ITEM = re.compile(r"^\s*(?:[-*]|\d+\.)\s+\*\*(.+?)\*\*\s*[:：]?\s*(.*)$")
 # `- ラベル[, ラベル]: done|skip|blocked …` in the report; nested lines keep their indent.
 REPORT_LINE = re.compile(r"^(\s*)[-*]\s+([^:：\n]+?)\s*[:：]\s*(done|skip|blocked)(?![A-Za-z])")
 WORK_LOG = re.compile(r"<summary>\s*作業記録\s*</summary>(.*?)(?:</details>|\Z)", re.S)
 # A report that misses steps suggests the agent has drifted from the skills, not just the format.
-REPORT_REDO = "checkout skill と、そこで使う skill を読み直し、抜けた手順を実行してから報告を直す"
+REPORT_REDO = ("手順が抜けていたら、checkout skill と、そこで使う skill を読み直し、抜けた手順を実行してから報告を直す。"
+               "実施済みなら表記だけ直す")
+# The guard reads the body before the command runs, so a body written by the same call is not seen yet.
+BODY_TIMING = "本文ファイルはコマンドの実行前に読む。同じ呼び出しの中で書き換えた内容は見えないので、本文は先に別の呼び出しで書く"
 
 
 def report_violation(heading, problems):
-    return f"{heading}:\n" + "\n".join(f"- {problem}" for problem in problems) + f"\n\n{REPORT_REDO}"
+    return (f"{heading}:\n" + "\n".join(f"- {problem}" for problem in problems)
+            + f"\n\n{REPORT_REDO}\n（{BODY_TIMING}）")
 
 
 def work_log(body):
@@ -379,7 +386,7 @@ def code_review_problems(rounds):
         return [f"{REVIEW_LABEL}の下に code-review の行が無い"]
     return [f"code-review の行に件数も skip の理由も無い: {line.strip()}"
             for line, text in lines
-            if not re.search(r"\d+\s*件", text) and not re.search(r"\bskip(?![A-Za-z])\W*\w", text)]
+            if not FINDINGS.search(text) and not re.search(r"\bskip(?![A-Za-z])\W*\w", text)]
 
 
 def report_problems(log, items, ready=False, session=None):
@@ -407,7 +414,7 @@ def report_problems(log, items, ready=False, session=None):
             if rounds is not None and line.strip():
                 rounds.append(line)
             continue
-        labels = {label.strip() for label in re.split(r"[,、]", found.group(2))}
+        labels = {label.strip() for label in re.split(r"[,、・]", found.group(2))}
         reported |= labels
         if REVIEW_LABEL in labels:
             review = found.group(3)
@@ -415,7 +422,7 @@ def report_problems(log, items, ready=False, session=None):
     if review == "skip":
         problems.append(f"{REVIEW_LABEL}は skip しない。review-fix-loop skill でレビューする")
     elif review == "done":
-        if not any(re.search(r"\d+\s*件", line) for line in review_rounds):
+        if not any(FINDINGS.search(line) for line in review_rounds):
             problems.append(f"{REVIEW_LABEL}の行の下に、レビュー 1 回ごとに `指摘 N 件` を書いたネストした行が無い")
         problems += code_review_problems(review_rounds)
     missing = [f"  - {label}: {question}" for label, question in items.items() if label not in reported]
@@ -455,12 +462,40 @@ def gh_json(cwd, *args):
         return None
 
 
-def open_pr(cwd):
-    """{"number": N, "isDraft": bool, "isCrossRepository": bool} for the current branch's open PR, else None.
+PUSH_VALUED_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+
+
+def push_branches(args, cwd):
+    """The remote branches `git push <args>` updates, as `git push origin HEAD:topic` names `topic`.
+
+    Without a refspec, the branch's upstream (its local name when it has none).
+    """
+    positional, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in PUSH_VALUED_OPTIONS:
+            skip = True
+        elif not arg.startswith("-"):
+            positional.append(arg)
+    current = git_output(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    refspecs = positional[1:]
+    if not refspecs:
+        upstream = git_output(cwd, "rev-parse", "--abbrev-ref", "@{upstream}")
+        return [upstream.split("/", 1)[1] if upstream and "/" in upstream else current]
+    branches = []
+    for refspec in refspecs:
+        source, _, destination = refspec.lstrip("+").partition(":")
+        name = destination or source
+        branches.append(current if name in {"HEAD", "@"} else re.sub(r"^refs/heads/", "", name))
+    return branches
+
+
+def open_pr(cwd, branch):
+    """{"number": N, "isDraft": bool, "isCrossRepository": bool} for `branch`'s open PR, else None.
 
     When gh cannot answer, the push itself will fail too.
     """
-    branch = git_output(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
     prs = gh_json(cwd, "pr", "list", "--head", branch, "--state", "open",
                   "--json", "number,isDraft,isCrossRepository", "--limit", "1") if branch else None
     return prs[0] if prs else None
@@ -575,10 +610,11 @@ def ready_violation(cwd, selector, session=None, body=None):
         return None
     body = pr["body"] if body is None else body
     log = work_log(body)
-    if section(body, "検証") is None or log is None:
+    if section(body, *VERIFICATION_TITLES) is None or log is None:
         return (
-            "ready は検証済みの宣言。checkout skill を実行し、PR 本文に「## 検証」節と、"
-            "報告を入れた作業記録を書いてから ready にする（書式は pr-rule skill）。" + checklist(cwd)
+            "ready は検証済みの宣言。checkout skill を実行し、PR 本文に「## 検証」節"
+            "（英語の PR テンプレートなら ## Verification）と、"
+            f"報告を入れた作業記録を書いてから ready にする（書式は pr-rule skill。{BODY_TIMING}）。" + checklist(cwd)
         )
     problems = report_problems(log, checkout_items(cwd), ready=True, session=session)
     head = git_output(cwd, "rev-parse", "HEAD") or ""
@@ -644,12 +680,13 @@ def violation(source, cwd, session=None, depth=0):
             if args[0] == "push" and not undone and not {"-d", "--delete"} & set(args):
                 if git_cwd is None:
                     return UNKNOWN_CWD_MESSAGE
-                pr = open_pr(git_cwd)
-                if pr and not pr["isDraft"] and not pr.get("isCrossRepository"):
-                    return (
-                        f"PR #{pr['number']} は ready（検証済み）。push する前に gh pr ready --undo で"
-                        " draft に戻す。差分の影響を受ける確認をやり直したら gh pr ready。"
-                    )
+                for branch in push_branches(args[1:], git_cwd):
+                    pr = open_pr(git_cwd, branch)
+                    if pr and not pr["isDraft"] and not pr.get("isCrossRepository"):
+                        return (
+                            f"PR #{pr['number']} は ready（検証済み）。push する前に gh pr ready --undo で"
+                            " draft に戻す。差分の影響を受ける確認をやり直したら gh pr ready。"
+                        )
             if alias:
                 expanded = alias[1:] if alias.startswith("!") else "git " + alias
                 reason = violation(expanded + " " + shlex.join(args[1:]), cwd, session, depth + 1)

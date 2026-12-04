@@ -4,8 +4,8 @@
 # and offline squash via commit-tree.
 #
 # Nothing is ever deleted without --execute. Branches with no commits of their own are kept
-# (a freshly created worktree is not "merged"), and worktrees living outside the ghq root
-# (Conductor, /tmp scratch) are left alone.
+# (a freshly created worktree is not "merged"). The cleanup scope is the ghq root
+# and ~/orca/workspaces.
 #
 # Usage: git wt-prune-merged [--all] [--execute] [-p] [-u] [-v]
 #
@@ -182,10 +182,9 @@ prune_repo() {
             continue
         fi
 
-        # Conductor and /tmp scratch worktrees are not ours to delete. Without a ghq
-        # root to anchor against we cannot tell them apart, so nothing is removable.
-        if [[ -z "$GHQ_ROOT" || "$wt_path" != "$GHQ_ROOT"/* ]]; then
-            REPO_LINES+=("skip (outside ghq root): $wt_path")
+        if [[ "$wt_path" != "$ORCA_WORKSPACE_ROOT"/* ]] \
+            && [[ -z "$GHQ_ROOT" || "$wt_path" != "$GHQ_ROOT"/* ]]; then
+            REPO_LINES+=("skip (outside ghq and Orca roots): $wt_path")
             SKIPPED=$((SKIPPED + 1))
             continue
         fi
@@ -263,6 +262,7 @@ list_repos() {
 main() {
     GHQ_ROOT=$(ghq root 2>/dev/null || true)
     GHQ_ROOT="${GHQ_ROOT%/}"
+    ORCA_WORKSPACE_ROOT="$HOME/orca/workspaces"
 
     CURRENT_WT=$(git rev-parse --show-toplevel 2>/dev/null || true)
 

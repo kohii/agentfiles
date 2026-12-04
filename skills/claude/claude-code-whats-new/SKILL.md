@@ -1,6 +1,6 @@
 ---
 name: claude-code-whats-new
-description: Claude Code の changelog を週ごとに読み、日本語要約と、自分の設定への反映提案を作る。週次 routine から起動する。
+description: Claude Code の changelog を週ごとに読み、日本語要約と、自分の設定への反映提案を作る。
 disable-model-invocation: true
 ---
 
@@ -24,7 +24,7 @@ disable-model-invocation: true
 5. 扱った週をまとめて1枚の HTML Artifact に図解し、publish する
 6. 週ごとに `~/dotfiles/docs/claude-code-whats-new/<YYYY-wNN>.md` を書く。冒頭に Artifact の URL と、その週の版の範囲を置く
 7. 書いたレポートだけを `git add` して commit し、push する。他の未コミット変更は巻き込まない。競合や push の失敗は報告だけして、無理に解決しない
-8. セッションの応答には Artifact の URL と反映提案を出す（routine から無人で動くため、リンクが無いと気づかれない）
+8. セッションの応答には Artifact の URL と反映提案を出す
 
 ## 出力
 

@@ -42,15 +42,18 @@ class ClassifyTest(unittest.TestCase):
 
 
 class InRepoTest(unittest.TestCase):
+    roots = ["/src/app", "/src/app-worktree", "/ws/app/fish"]
+
     def test_main_and_linked_worktrees(self):
-        main = "/src/app"
-        self.assertTrue(in_repo("/src/app", main))
-        self.assertTrue(in_repo("/src/app/.claude/worktrees/x", main))
-        self.assertTrue(in_repo("/src/app-worktree/fix/foo", main))
+        self.assertTrue(in_repo("/src/app", self.roots))
+        self.assertTrue(in_repo("/src/app/.claude/worktrees/x", self.roots))
+        self.assertTrue(in_repo("/src/app-worktree/fix/foo", self.roots))
+        self.assertTrue(in_repo("/ws/app/fish/packages/core", self.roots))
 
     def test_sibling_repo_with_same_prefix(self):
-        self.assertFalse(in_repo("/src/app-marketing", "/src/app"))
-        self.assertFalse(in_repo(None, "/src/app"))
+        self.assertFalse(in_repo("/src/app-marketing", self.roots))
+        self.assertFalse(in_repo("/ws/app/fishbone", self.roots))
+        self.assertFalse(in_repo(None, self.roots))
 
 
 class StaleRefsTest(unittest.TestCase):

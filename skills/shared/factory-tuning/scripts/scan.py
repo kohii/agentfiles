@@ -30,7 +30,7 @@ CI_KINDS = {
     "lint": r"\b(lint|clippy|eslint|biome|ruff|rubocop|golangci)\b",
     "typecheck": r"\b(typecheck|tsc|mypy|pyright)\b",
     "build": r"\bbuild\b",
-    "agent": r"(claude-code-action|codex|copilot|cursor-agent|anthropics/)",
+    "agent": r"(claude-code-action|codex|copilot|cursor-agent|grok|anthropics/)",
 }
 TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rs)$|(^|/)test_[^/]+\.py$|(^|/)(tests?|__tests__|e2e)/)")
 
@@ -65,7 +65,7 @@ def instructions(root, files):
     entries = []
     for path in files:
         base = os.path.basename(path)
-        if base not in ("AGENTS.md", "CLAUDE.md", "copilot-instructions.md") and not path.startswith(".cursor/rules/"):
+        if base not in ("AGENTS.md", "CLAUDE.md", "copilot-instructions.md") and not path.startswith((".cursor/rules/", ".grok/rules/")):
             continue
         full = os.path.join(root, path)
         text = read(full) or ""
@@ -82,7 +82,7 @@ def instructions(root, files):
 
 def skills(root):
     found = {}
-    for pattern in (".claude/skills/*/SKILL.md", ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md"):
+    for pattern in (".claude/skills/*/SKILL.md", ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md", ".grok/skills/*/SKILL.md"):
         for path in sorted(glob.glob(os.path.join(root, pattern))):
             real = os.path.realpath(path)
             if real in found:

@@ -7,8 +7,10 @@ description: Codex CLI に相談・レビューを依頼する
 
 ## コードレビュー
 
+`codex review` に引数をそのまま渡し、出力からレビュー本文だけを取り出す。
+
 ```
-codex review -c model=<gpt-6.2-sol|gpt-6.2-astra> -c 'model_reasoning_effort=<high|medium>' <TARGET-or-PROMPT> 2>&1 | perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g' | tac | sed '/^codex$/q' | tac
+<この skill のディレクトリ>/scripts/codex-review -c model=<gpt-6.2-sol|gpt-6.2-astra> -c 'model_reasoning_effort=<high|medium>' <TARGET-or-PROMPT>
 ```
 
 - TARGET と PROMPT は排他: `--uncommitted` / `--base <BRANCH>` / `--commit <SHA>` または PROMPT 文字列
@@ -16,8 +18,6 @@ codex review -c model=<gpt-6.2-sol|gpt-6.2-astra> -c 'model_reasoning_effort=<hi
   - ただし観点は基本的に Codex に任せる。特定観点が必要なときだけ伝える
   - `--base` 等と併用できないので、レビュー対象（`git diff origin/develop...HEAD` 等）を PROMPT 本文に明記する
 - 詳細: `codex review --help`
-- `^codex$` はレビュー本文先頭の区切り行（v0.124+）
-- `perl -pe` で ANSI escape を strip してから match させる。これがないと codex の装飾 (`\e[35m\e[3mcodex\e[0m\e[0m`) が `^codex$` に hit せず、全 324KB 級の出力が context に流れる
 
 ## 相談・壁打ち
 

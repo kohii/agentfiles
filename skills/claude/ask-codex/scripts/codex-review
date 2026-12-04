@@ -1,0 +1,21 @@
+#!/bin/bash
+
+# Run `codex review` with the given arguments and print only the review body.
+# The full output repeats the diff and tool logs (hundreds of KB); the body
+# starts after the last line that reads exactly "codex" (v0.124+), which is
+# decorated with ANSI escapes, so they are stripped before matching.
+
+set -uo pipefail
+
+codex review "$@" 2>&1 | perl -e '
+    my @lines = map { s/\e\[[0-9;]*[a-zA-Z]//gr } <STDIN>;
+    my $i = $#lines;
+    $i-- while $i >= 0 && $lines[$i] ne "codex\n";
+    if ($i < 0) {
+        my $from = @lines > 100 ? @lines - 100 : 0;
+        print "(no \"codex\" line found; showing the last ", @lines - $from, " lines)\n";
+        $i = $from;
+    }
+    print @lines[$i .. $#lines];
+'
+exit "${PIPESTATUS[0]}"

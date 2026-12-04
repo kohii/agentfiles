@@ -13,13 +13,13 @@ codex exec --model gpt-6.2-sol -c 'model_reasoning_effort=medium' -s workspace-w
 ```
 
 - `</dev/null` 必須。stdin 開放だと 30 分以上ハングする
-- 前回文脈を引き継ぐなら `exec resume --last`
+- 前回文脈を引き継ぐなら `exec resume <session id>`
 - model と effort: 通常は `gpt-6.2-sol` / `medium`、低難易度は `gpt-6-luna` / `xhigh`、重要な設計判断を伴うなら `gpt-6.2-astra` / `medium`
 
-## Cursor
+## Grok
 
 ```bash
-cursor agent --sandbox enabled --trust --force --model grok-4.7-high --workspace <プロジェクトのルートの絶対パス> -p "<request>"
+grok --sandbox enabled --trust --always-approve --model grok-4.7-high --cwd <プロジェクトのルートの絶対パス> -p "<request>"
 ```
 
 - 前回文脈を引き継ぐなら `-p` の前に `--continue`。通常は引き継がない

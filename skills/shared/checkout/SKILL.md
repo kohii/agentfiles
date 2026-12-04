@@ -2,7 +2,6 @@
 name: checkout
 description: 開発の節目（PR を ready にする前など）で必ず実行する品質チェック
 ---
-
 # Checkout
 
 ## 品質確認
@@ -28,7 +27,9 @@ description: 開発の節目（PR を ready にする前など）で必ず実行
   - そのテストが保護する契約と退行シナリオを説明できるか
   - テストの期待値が、実装とは独立した知識（仕様、ドメイン知識、過去のバグ、外部契約）から来ているか
 - **文書**: 関連ドキュメントを更新したか、ADR が必要なら書いたか
-- **design doc**: プロダクト判断や設計判断を含むなら、`design-doc` skill で design doc を作ったか
+- **design doc**: `design-doc` skill の成果物の URL or パスを貼る
+  - frontend / backend のように複数 PR で1つの価値が成立する場合は、全体で1つの design doc を作る
+  - 設計判断を伴わない bugfix や、構造変更を伴わない refactory や tidy の場合のみ省略可
 
 ## 報告
 

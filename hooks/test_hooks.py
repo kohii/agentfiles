@@ -276,7 +276,8 @@ class PrStateGateTests(unittest.TestCase):
             reason = guard.violation("gh pr ready", self.repo)
             self.assertIn("code-review の行", reason, line)
             self.assertIn("を読み直し", reason)  # a missed step means the skills have faded
-        for line in ["  - code-review (high): 指摘 0 件", "  - /code-review: skip（typo の修正だけ）",
+        for line in ["  - code-review (high): 指摘 0 件", "  - code-review (high): 指摘なし",
+                     "  - /code-review: skip（typo の修正だけ）",
                      "  - code-review: skip。typo の修正だけのため", "  - code-review 10 件"]:
             self.pr_body(review=consult + line)
             self.assertIsNone(guard.violation("gh pr ready", self.repo), line)
@@ -288,6 +289,8 @@ class PrStateGateTests(unittest.TestCase):
         self.pr_body()
         self.assertIn("利用者に見える変更を書いたか", guard.violation("gh pr ready", self.repo))
         self.pr_body(items=self.report().splitlines()[4:] + ["- リリースノート, ADR: skip — 内部の変更"])
+        self.assertIsNone(guard.violation("gh pr ready", self.repo))
+        self.pr_body(items=self.report().splitlines()[4:] + ["- リリースノート・ADR: skip — 内部の変更"])
         self.assertIsNone(guard.violation("gh pr ready", self.repo))
 
     def test_ready_needs_a_line_for_the_session_marking_it_ready(self):
@@ -333,6 +336,13 @@ class PrStateGateTests(unittest.TestCase):
         }))
         self.assertIn("「## 検証」節", guard.violation("gh pr ready", self.repo))
 
+    def test_ready_accepts_the_verification_heading_of_an_english_template(self):
+        body = self.pr_body().replace("## 検証", "## Verification")
+        (self.bindir / "view").write_text(json.dumps({"body": body}))
+        self.assertIsNone(guard.violation("gh pr ready", self.repo))
+        (self.bindir / "view").write_text(json.dumps({"body": body.replace("## Verification", "## Notes")}))
+        self.assertIn("本文ファイルはコマンドの実行前に読む", guard.violation("gh pr ready", self.repo))
+
     def test_push_is_blocked_only_onto_a_ready_pr(self):
         push = "git push origin feature"
         self.assertIsNone(guard.violation(push, self.repo))
@@ -349,6 +359,19 @@ class PrStateGateTests(unittest.TestCase):
         self.open_prs('[{"number": 12, "isDraft": false}]')
         self.assertIn("#12", guard.violation(f"git -C {shlex.quote(str(self.repo))} push", self.repo.parent))
         self.assertIsNone(guard.violation("git push origin --delete feature", self.repo))
+        self.calls.unlink()
+        self.git("branch", "-m", "local-name")
+        for source in ["git push --force-with-lease=feature:abc origin HEAD:feature",
+                       "git push origin +local-name:refs/heads/feature"]:
+            self.assertIn("#12", guard.violation(source, self.repo), source)
+            self.assertIn("pr list --head feature ", self.calls.read_text())
+        self.git("remote", "add", "origin", str(self.repo))
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", "refs/remotes/origin/feature", "HEAD")
+        self.git("branch", "--set-upstream-to=origin/feature")
+        self.calls.unlink()
+        self.assertIn("#12", guard.violation("git push", self.repo))
+        self.assertIn("pr list --head feature ", self.calls.read_text())
         (self.bindir / "gh").write_text("#!/bin/bash\nexit 4\n")
         self.assertIsNone(guard.violation(push, self.repo))  # gh cannot answer: the push will fail too
 
@@ -470,6 +493,11 @@ class SkillGuardTests(unittest.TestCase):
             self.assertEqual(skills.violation(bash(command)), skills.WRITING_MESSAGE, command)
         instruction = bash("sed -i '' 's/a/b/' skills/x/SKILL.md")
         self.assertEqual(skills.violation(instruction), skills.WRITING_MESSAGE)
+        writes.append("python3 - .kohii/PR_BODY.md <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF")
+        mentions = bash("B=/tmp/body.md\npython3 - \"$B\" <<'EOF'\nimport sys\np = sys.argv[1]\n"
+                        "s = open(p).read().replace('x', '- 規約: done — AGENTS.md・constitution と照合した。AGENTS.md と CLAUDE.md を読んだ')\n"
+                        "open(p, 'w').write(s)\nEOF")
+        self.assertIsNone(skills.violation(mentions))
         reads = ["cat README.md", "sed -n 1,20p README.md | grep -i 節", "git diff -- README.md > /dev/null",
                  "python3 - <<'EOF'\nprint(open('README.md').read())\nEOF",
                  "cat README.md > /tmp/copy.md", "jq . a.json > out.json"]
@@ -559,6 +587,11 @@ class LanguageGuardTests(unittest.TestCase):
     def test_english_reply_naming_a_japanese_term_is_sent_back(self):
         reply = self.ENGLISH + " The 検証 section will point at the new commit."
         self.assertEqual(language.violation({"last_assistant_message": reply}), language.MESSAGE)
+
+    def test_english_reply_quoting_a_japanese_name_is_sent_back(self):
+        reply = "I made a new page for your wife called 「うちに届く返礼品 2026–27」.\n\n" + self.ENGLISH
+        self.assertEqual(language.violation({"last_assistant_message": reply}), language.MESSAGE)
+        self.assertIsNone(language.violation({"last_assistant_message": "「うちに届く返礼品」を公開した。"}))
 
     def test_japanese_reply_with_english_in_the_middle_passes(self):
         rows = "\n".join(f"| 2026-10-{d:02} | tauri-updater-json | public | TypeScript |" for d in range(10, 20))
@@ -658,6 +691,16 @@ class WritingLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn(f"{path}:1:", json.loads(result.stdout)["additional_context"])
 
+    def test_grok_gets_additional_context(self):
+        path = self.dir / "doc.md"
+        path.write_text("# 起動の要となる\n")
+        result = self.run_hook({"tool_name": "search_replace", "hookEventName": "post_tool_use",
+                                "tool_input": {"path": str(path), "new_string": "起動の要となる"}})
+        self.assertEqual(result.returncode, 0)
+        body = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(body["hookEventName"], "PostToolUse")
+        self.assertIn(f"{path}:1:", body["additionalContext"])
+
     def test_clean_or_other_files_pass(self):
         for name, text in [("ok.md", "# 方針\n平易に書く。\n"), ("x.py", "# 着弾。\n")]:
             path = self.dir / name
@@ -699,14 +742,21 @@ class InstallTests(unittest.TestCase):
         sync.register(config, "claude", without=["bash-guard"])
         self.assertCountEqual(registered(config), [e for e in sync.HOOKS["claude"] if e[2] != "bash-guard"])
 
-    def test_cursor_handlers_carry_their_matcher(self):
+    def test_grok_registers_a_grouped_write_hook(self):
+        sync.register({}, "grok")
+        config = {}
+        sync.register(config, "grok")
+        sync.register(config, "grok")
+        self.assertEqual(registered(config), sync.HOOKS["grok"])
+
+    def test_strip_ours_removes_flat_cursor_handlers(self):
+        ours = {"command": "bash /hooks/run writing-lint", "matcher": "Write"}
         other = {"command": "other-hook", "timeout": 10}
-        config = {"version": 1, "hooks": {"postToolUse": [other]}}
-        sync.register(config, "cursor")
-        sync.register(config, "cursor")
-        handlers = config["hooks"]["postToolUse"]
-        self.assertEqual(handlers[0], other)
-        self.assertEqual([h["matcher"] for h in handlers[1:]], ["Write"])
+        config = {"version": 1, "hooks": {"postToolUse": [other, ours], "afterAgentResponse": [other]}}
+        sync.strip_ours(config)
+        self.assertEqual(config["hooks"]["postToolUse"], [other])
+        self.assertEqual(config["hooks"]["afterAgentResponse"], [other])
+        self.assertEqual(config["version"], 1)
 
     def test_claude_command_starts_from_home(self):
         # settings.json is often shared between machines whose home directories differ.

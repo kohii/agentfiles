@@ -1,6 +1,6 @@
 ---
 name: consult
-description: 別の Codex サブエージェントや Claude / Cursor に壁打ち・レビューを依頼する。設計判断のセカンドオピニオンや、プラン・実装の独立レビューが必要なときに使う。
+description: 別の Codex サブエージェントや Claude / Grok に壁打ち・レビューを依頼する。設計判断のセカンドオピニオンや、プラン・実装の独立レビューが必要なときに使う。
 ---
 
 # consult

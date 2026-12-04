@@ -10,6 +10,8 @@ disable-model-invocation: true
 
 ## scripts
 
+この skill の `scripts/` にある。
+
 - `user-turns.py [--since <file>] [<jsonl>...]`: 人が打った発言だけを `:<行番号>` 付きで一覧にする（Claude / Codex）。割り込みで打った発言も含む。エージェントが投げたプロンプト、compaction サマリ、Codex の exec / subagent セッションは除く
 - `extract-dialogue.py <jsonl> [--around <line> [--before N] [--after N]]`: 1 セッションの対話を圧縮して読む。`--around` で特定の発言の前後だけ（その範囲では全ツール呼び出しも出す）
 - `extract-signals.sh <jsonl>`: Claude 専用。tool_use も含む圧縮

@@ -360,7 +360,7 @@ def main() -> int:
 
     p = sub.add_parser("add", help="追記して ID を出力する")
     p.add_argument("-m", "--model", required=True, help="モデル名（例: claude-fable-5）")
-    p.add_argument("--harness", help="claude / codex / cursor。省略時は環境変数から判定する")
+    p.add_argument("--harness", help="claude / codex / grok。省略時は環境変数から判定する")
     add_fields(p)
     p.set_defaults(func=cmd_add)
 
