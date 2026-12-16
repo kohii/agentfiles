@@ -128,7 +128,14 @@ pre > code.hljs { color: var(--viz-ink); }
 
 /* ---------- 文字 ---------- */
 
-body { font-feature-settings: "palt"; }
+body { font-feature-settings: "palt"; line-height: 1.75; }
+
+/* 見出しの既定。Tailwind の preflight が消す大きさと太さを戻す（body を付けて preflight より強く、
+   クラスより弱くする）。h1 は結論、h2 は節の主張を書く前提の大きさ */
+body h1 { font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem); font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; }
+body h2 { font-size: 1.5rem; font-weight: 700; line-height: 1.35; text-wrap: balance; }
+body h3 { font-size: 1.125rem; font-weight: 600; line-height: 1.5; }
+figcaption { color: var(--viz-sub); font-size: 0.9375rem; }
 
 .mono { font-family: var(--viz-mono); }
 
@@ -138,15 +145,6 @@ body { font-feature-settings: "palt"; }
   background: var(--viz-surface-2);
   padding: 1px 5px;
   border-radius: 4px;
-}
-
-/* 見出しの上の小見出し（セクション番号・カテゴリ） */
-.eyebrow {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--viz-sub);
 }
 
 /* 失効・削除された記述 */
@@ -167,7 +165,7 @@ body { font-feature-settings: "palt"; }
 /* シグネチャ・型定義。span で kw/ty/pr/co/lit を付けて色分けする */
 .sig {
   font-family: var(--viz-mono);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
   color: var(--viz-ink);
@@ -185,7 +183,7 @@ body { font-feature-settings: "palt"; }
   align-items: center;
   gap: 0.25em;
   padding: 1px 8px;
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--c, var(--viz-sub));
@@ -202,6 +200,20 @@ body { font-feature-settings: "palt"; }
   height: 0.4rem;
   border-radius: 999px;
   background: var(--c, var(--viz-sub));
+}
+
+/* ---------- 量 ---------- */
+
+/* 横棒。数字を並べる代わりに長さで比べさせる。
+   <div class="bars"><div class="bar is-ok" style="--v:62%"><span>名前</span><i></i><b>62 件</b></div></div> */
+.bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 0.5rem 1rem; align-items: center; }
+.bar { display: contents; }
+.bar > i { display: block; height: 0.875rem; border-radius: 3px; background: var(--viz-surface-2); }
+.bar > i::after { content: ""; display: block; width: var(--v, 0%); height: 100%; border-radius: 3px; background: var(--c, var(--viz-info)); }
+.bar > b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+@media (max-width: 600px) {
+  .bars { grid-template-columns: minmax(0, 1fr) max-content; gap: 0.25rem 0.75rem; }
+  .bar > span { grid-column: 1 / -1; margin-top: 0.25rem; }
 }
 
 /* ---------- 面 ---------- */
@@ -231,7 +243,6 @@ ul.card, ol.card {
   background: var(--bg, var(--viz-info-bg));
   padding: 0.75rem 1rem;
   border-radius: 0 0.375rem 0.375rem 0;
-  font-size: 0.875rem;
   line-height: 1.7;
 }
 
@@ -246,7 +257,7 @@ ul.card, ol.card {
   transform: translateY(-50%);
   padding: 0 0.4rem;
   background: var(--viz-ground);
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--c, var(--viz-sub));
@@ -300,7 +311,7 @@ ul.card, ol.card {
 .viz-link-path.is-dashed { stroke-dasharray: 5 4; }
 .viz-link-head { fill: var(--c, var(--viz-sub)); }
 .viz-link-label {
-  font-size: 11px;
+  font-size: 13px;
   text-anchor: start;
   fill: var(--c, var(--viz-sub));
   paint-order: stroke;      /* 下地の色で縁取って線の上でも読めるようにする */
@@ -314,7 +325,7 @@ ul.card, ol.card {
   padding: 0;
   list-style: none;
   color: var(--viz-sub);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -333,7 +344,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 /* 生テキストのまま（JS が動かない場合）でも読める体裁にしておく */
 pre.viz-diff, pre.viz-tree {
   font-family: var(--viz-mono);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;
 }
@@ -344,7 +355,7 @@ pre.viz-diff, pre.viz-tree {
   overflow: hidden;
   background: var(--viz-surface);
   font-family: var(--viz-mono);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.6;
 }
 .viz-diff-head {
@@ -354,7 +365,7 @@ pre.viz-diff, pre.viz-tree {
   padding: 0.4rem 0.75rem;
   background: var(--viz-surface-3);
   border-bottom: 1px solid var(--viz-line);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 .viz-diff-head a { color: var(--viz-ink); text-decoration: underline; text-underline-offset: 3px; }
 .viz-diff-stat { margin-left: auto; white-space: nowrap; }
@@ -404,17 +415,17 @@ pre.viz-diff, pre.viz-tree {
   gap: 0 0.9rem;
   align-items: baseline;
   font-family: var(--viz-mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.85;
 }
 .viz-tree-row { display: contents; }
 .viz-tree-name { white-space: pre; }
 .viz-tree-name .viz-tree-prefix { color: var(--viz-line-strong); }
 .viz-tree-name .viz-tree-dir { color: var(--viz-sub); }
-.viz-tree-stat { white-space: nowrap; font-size: 11px; }
+.viz-tree-stat { white-space: nowrap; font-size: 12px; }
 .viz-tree-stat .add { color: var(--viz-ok); }
 .viz-tree-stat .del { color: var(--viz-bad); }
-.viz-tree-note { font-family: inherit; font-size: 12px; color: var(--viz-sub); }
+.viz-tree-note { font-family: inherit; font-size: 13px; color: var(--viz-sub); }
 .viz-tree-row.is-add .viz-tree-leaf { color: var(--viz-ok); font-weight: 600; }
 .viz-tree-row.is-del .viz-tree-leaf { color: var(--viz-bad); text-decoration: line-through; }
 .viz-tree-row.is-skip .viz-tree-leaf,
@@ -422,13 +433,13 @@ pre.viz-diff, pre.viz-tree {
 
 /* ---------- viz-seq (viz.js) ---------- */
 
-.viz-seq-root { font-size: 12px; overflow-x: auto; }
+.viz-seq-root { font-size: 13px; overflow-x: auto; }
 .viz-seq-actors { display: flex; margin-bottom: 0.5rem; }
 .viz-seq-actor {
   flex: 1;
   text-align: center;
   font-weight: 600;
-  font-size: 11.5px;
+  font-size: 13px;
   padding: 0.35rem 0.25rem;
   background: var(--viz-surface);
   border: 1px solid var(--viz-line-strong);
@@ -444,7 +455,7 @@ pre.viz-diff, pre.viz-tree {
   background: repeating-linear-gradient(to bottom, var(--viz-line-strong) 0 4px, transparent 4px 8px);
   transform: translateX(-0.5px);
 }
-.viz-seq-msg { position: relative; height: 30px; }
+.viz-seq-msg { position: relative; height: 34px; }
 .viz-seq-msg .label {
   position: absolute;
   top: -1px;
@@ -452,7 +463,7 @@ pre.viz-diff, pre.viz-tree {
   padding: 0 6px;
   background: var(--viz-msg-bg, var(--viz-ground));  /* 図の下地の色。カード外に置くなら上書きする */
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--c, var(--viz-ink));
 }
 .viz-seq-msg .line {
@@ -473,7 +484,7 @@ pre.viz-diff, pre.viz-tree {
 .viz-seq-msg .head.r { border-left: 7px solid var(--c, var(--viz-ink)); }
 .viz-seq-msg .head.l { border-right: 7px solid var(--c, var(--viz-ink)); }
 .viz-seq-msg.is-dashed .line { border-top-style: dashed; }
-.viz-seq-msg.is-self { height: 46px; }
+.viz-seq-msg.is-self { height: 50px; }
 .viz-seq-msg.is-self .line {
   height: 14px;
   border-right: 1.5px solid var(--c, var(--viz-ink));
@@ -487,16 +498,16 @@ pre.viz-diff, pre.viz-tree {
   background: var(--bg, var(--viz-surface-2));
   border-left: 3px solid var(--c, var(--viz-line-strong));
   color: var(--viz-sub);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 
 /* ---------- viz-toc (viz.js) ---------- */
 
-.viz-toc { font-size: 12px; line-height: 1.9; }
+.viz-toc { font-size: 13px; line-height: 1.9; }
 .viz-toc a { display: block; color: var(--viz-sub); text-decoration: none; }
 .viz-toc a:hover { color: var(--viz-ink); }
 .viz-toc a.is-current { color: var(--viz-ink); font-weight: 600; }
-.viz-toc a.lv3 { padding-left: 0.9rem; font-size: 11.5px; }
+.viz-toc a.lv3 { padding-left: 0.9rem; font-size: 13px; }
 
 @media print {
   .viz-toc { display: none; }

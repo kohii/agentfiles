@@ -34,7 +34,7 @@
     const blocks = [...document.querySelectorAll("pre.viz-markdown")];
     if (!blocks.length) return;
     try {
-      const { default: MarkdownIt } = await import("https://cdn.jsdelivr.net/npm/markdown-it@15.0.2/dist/browser/markdown-it.esm.min.mjs");
+      const { default: MarkdownIt } = await import("https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.esm.min.mjs");
       const md = new MarkdownIt({ html: false });
       for (const pre of blocks) {
         const root = replacement(pre, "viz-markdown-body");
@@ -59,7 +59,7 @@
     if (!blocks.length) return;
     let mermaid;
     try {
-      ({ default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@12.0.0/dist/mermaid.esm.min.mjs"));
+      ({ default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs"));
       // 図だけ明るいまま取り残されないように、OS の設定に合わせて theme を選ぶ
       const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
       mermaid.initialize({

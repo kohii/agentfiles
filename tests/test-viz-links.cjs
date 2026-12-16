@@ -4,7 +4,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { createRequire } = require("node:module");
 const { execFileSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
@@ -34,16 +33,7 @@ function gitHeadFile(relativePath) {
   return execFileSync("git", ["show", `HEAD:./${relativePath}`], { cwd: repo, encoding: "utf8" });
 }
 
-function loadPlaywright() {
-  try {
-    return require("playwright");
-  } catch {
-    // playwright-cli bundles Playwright for its own browser session. Reuse it when the
-    // repository has no local dependency, so this regression check adds no package.
-    const cli = execFileSync("which", ["playwright-cli"], { encoding: "utf8" }).trim();
-    return createRequire(fs.realpathSync(cli))("playwright");
-  }
-}
+const { loadPlaywright } = require("../bin/lib/playwright.cjs");
 
 const measurePage = () => {
   const rect = (r, pad = 0) => ({

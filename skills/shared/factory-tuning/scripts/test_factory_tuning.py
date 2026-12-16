@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """scan.py / metrics.py の判定ロジックのテスト。"""
 
+import datetime
 import os
 import pathlib
 import sys
@@ -9,8 +10,9 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from metrics import (baseline_index, ci_failure_rate, ci_wait_minutes, compare, count_feedback, flatten,  # noqa: E402
-                     in_repo, parse_time)
+from metrics import (baseline_index, ci_failure_rate, ci_wait_minutes, compare, count_feedback,  # noqa: E402
+                     date_ranges, escapes, flatten, grouped, in_repo, parse_time, pr_labels, pr_type, regressed_by,
+                     turns_by_pr)
 from scan import COMMAND_KINDS, classify, stale_refs, workflow_triggers  # noqa: E402
 
 
@@ -91,6 +93,84 @@ class CiFailureRateTest(unittest.TestCase):
         conclusions = ["success", "failure", "timed_out", "startup_failure", "cancelled", "skipped", "neutral", ""]
         self.assertEqual(ci_failure_rate(conclusions), 0.429)
         self.assertIsNone(ci_failure_rate([""]))
+
+
+def merged_pr(number, title, hours=1, body="", labels=()):
+    return {"number": number, "title": title, "body": body, "labels": [{"name": name} for name in labels],
+            "createdAt": "2026-10-01T00:00:00Z", "mergedAt": f"2026-10-01T{hours:02d}:00:00Z"}
+
+
+class PrTypeTest(unittest.TestCase):
+    def test_conventional_prefix(self):
+        self.assertEqual(pr_type("fix(grid): 列を挿入する"), "fix")
+        self.assertEqual(pr_type("feat!: 設定を変える"), "feat")
+        self.assertEqual(pr_type("Refactor: split"), "refactor")
+
+    def test_titles_without_prefix(self):
+        self.assertEqual(pr_type("列幅の計測を共用する"), "other")
+        self.assertEqual(pr_type("Merge pull request #1 from a/b"), "other")
+
+
+class EscapesTest(unittest.TestCase):
+    def test_regressed_by_reads_only_its_own_line(self):
+        body = "## なぜ\n#7 の続き。\n\nRegressed-by: #12, #34\nregressed-by: #56\nSee Regressed-by: #99 in the docs\n"
+        self.assertEqual(regressed_by(body), [12, 34, 56])
+        self.assertEqual(regressed_by(None), [])
+
+    def test_counts_culprits_merged_before_the_period_too(self):
+        merged = [
+            merged_pr(10, "refactor: a"),
+            merged_pr(11, "fix: b", body="Regressed-by: #10"),
+            merged_pr(12, "fix: c", body="Regressed-by: #10\nRegressed-by: #3"),
+            merged_pr(13, "fix: d", body="Regressed-by: #13"),
+        ]
+        self.assertEqual(escapes(merged), {10: [11, 12], 3: [12]})
+
+
+class GroupedTest(unittest.TestCase):
+    def test_by_type_counts_culprits_outside_the_period(self):
+        merged = [merged_pr(10, "refactor: a", hours=10), merged_pr(11, "refactor: b", hours=20),
+                  merged_pr(12, "fix: c", hours=2), merged_pr(13, "列幅を直す", hours=4)]
+        culprits = [merged[0], {"number": 3, "title": "refactor: old"}, {"number": 4, "title": "feat: old"}]
+        self.assertEqual(grouped(merged, culprits, {10: 6, 12: 1}, lambda pr: [pr_type(pr["title"])]), {
+            "refactor": {"merged": 2, "lead_time_h_median": 15.0, "escaped": 2, "human_turns_per_pr": 6.0},
+            "fix": {"merged": 1, "lead_time_h_median": 2.0, "escaped": 0, "human_turns_per_pr": 1.0},
+            "other": {"merged": 1, "lead_time_h_median": 4.0, "escaped": 0, "human_turns_per_pr": None},
+        })
+
+    def test_by_label_counts_a_pr_under_each_of_its_labels(self):
+        merged = [merged_pr(10, "fix: a", labels=["kind:bugfix", "preview:web"]), merged_pr(11, "fix: b", labels=["kind:bugfix"]),
+                  merged_pr(12, "docs: c")]
+        result = grouped(merged, [], {10: 4, 11: 2}, pr_labels)
+        self.assertEqual({label: group["merged"] for label, group in result.items()}, {"kind:bugfix": 2, "preview:web": 1})
+        self.assertEqual(result["kind:bugfix"]["human_turns_per_pr"], 3.0)
+
+
+SESSION_A = "6f1d2c3a-8b4e-4c2a-9d7f-1e5b3a0c9d24"
+SESSION_B = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+class TurnsByPrTest(unittest.TestCase):
+    sessions = [{"file": f"/logs/app/{SESSION_A}.jsonl", "user_turns": 6},
+                {"file": f"/logs/2026/10/01/rollout-2026-10-01T00-00-00-{SESSION_B}.jsonl", "user_turns": 3}]
+
+    def test_splits_a_session_between_the_prs_that_name_it(self):
+        prs = [merged_pr(10, "feat: a", body=f"- セッション: claude/x · {SESSION_A} · 計画"),
+               merged_pr(11, "fix: b", body=f"- セッション: claude/x · {SESSION_A}\n- セッション: codex/y · {SESSION_B}")]
+        self.assertEqual(turns_by_pr(prs, self.sessions), {10: 3.0, 11: 6.0})
+
+    def test_leaves_out_prs_without_a_local_session(self):
+        prs = [merged_pr(10, "feat: a", body="- セッション: claude/x · ffffffff-ffff-4fff-8fff-ffffffffffff"),
+               merged_pr(11, "fix: b", body=None)]
+        self.assertEqual(turns_by_pr(prs, self.sessions), {})
+
+
+class DateRangesTest(unittest.TestCase):
+    def test_covers_every_day_once(self):
+        day = datetime.date
+        self.assertEqual(date_ranges(day(2026, 10, 1), day(2026, 10, 16)),
+                         [("2026-10-01", "2026-10-07"), ("2026-10-08", "2026-10-14"), ("2026-10-15", "2026-10-16")])
+        self.assertEqual(date_ranges(day(2026, 10, 1), day(2026, 10, 1)), [("2026-10-01", "2026-10-01")])
 
 
 class CountFeedbackTest(unittest.TestCase):

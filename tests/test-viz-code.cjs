@@ -4,7 +4,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createRequire } = require("node:module");
 const { execFileSync } = require("node:child_process");
 
 // node scripts/test-viz-code.cjs [--source-head]
@@ -13,13 +12,7 @@ const repo = path.resolve(__dirname, "..");
 const read = (file) => process.argv.includes("--source-head")
   ? execFileSync("git", ["show", `HEAD:${file}`], { cwd: repo, encoding: "utf8" })
   : fs.readFileSync(path.join(repo, file), "utf8");
-let playwright;
-try {
-  playwright = require("playwright");
-} catch {
-  const cli = execFileSync("which", ["playwright-cli"], { encoding: "utf8" }).trim();
-  playwright = createRequire(fs.realpathSync(cli))("playwright");
-}
+const playwright = require("../bin/lib/playwright.cjs").loadPlaywright();
 
 const fixture = `<pre class="viz-markdown" id="markdown">
 ### コードの表示

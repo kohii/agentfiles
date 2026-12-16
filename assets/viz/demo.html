@@ -13,7 +13,6 @@
 <main class="space-y-12 min-w-0">
 
   <header class="space-y-2">
-    <p class="eyebrow">assets/viz</p>
     <h1 class="text-2xl font-bold tracking-tight">viz.css / viz.js デモ</h1>
     <p class="text-sm text-neutral-600">部品の書式と見た目の見本帳。アセットを直したらここで崩れを見る。</p>
   </header>
@@ -102,19 +101,12 @@ sequenceDiagram
   </section>
 
   <section class="space-y-4">
-    <h2 class="text-lg font-semibold">本文のある箱</h2>
-    <div class="grid gap-4 md:grid-cols-3">
-      <div class="card is-info">
-        <p class="eyebrow">Why</p>
-        <p class="mt-2 text-sm leading-6">deadline と正常終了が競合しても、成功を優先したい。</p>
-      </div>
-      <div class="card is-ok">
-        <p class="eyebrow">挙動の変化</p>
-        <p class="mt-2 text-sm leading-6">timeout 後も auto-commit は続ける。殺す対象は git 子プロセスだけ。</p>
-      </div>
-      <div class="card is-warn">
-        <p class="eyebrow">主なリスク</p>
-        <p class="mt-2 text-sm leading-6">process group を取れない環境では、子が残る。</p>
+    <h2 class="text-lg font-semibold">量</h2>
+    <div class="card p-5">
+      <div class="bars">
+        <div class="bar is-ok" style="--v:100%"><span>仕組みで直した</span><i></i><b>30 件</b></div>
+        <div class="bar is-info" style="--v:40%"><span>指示で直した</span><i></i><b>12 件</b></div>
+        <div class="bar is-mute" style="--v:53%"><span>何もしない</span><i></i><b>16 件</b></div>
       </div>
     </div>
   </section>
@@ -154,7 +146,7 @@ sequenceDiagram
         <div class="viz-link" data-from="worker" data-to="db" data-shape="elbow" data-dashed>状態を書く</div>
         <div class="viz-link" data-from="worker" data-to="mail" data-color="warn">失敗すると滞留</div>
       </div>
-      <p class="mt-6 text-xs text-neutral-500">
+      <p class="mt-6 text-sm text-neutral-500">
         箱は grid で置き、線は data-node の実座標から引く。斜め・跨ぎ・戻りも描ける。
       </p>
     </div>

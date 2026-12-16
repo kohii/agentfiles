@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+"use strict";
+
+// HTML をブラウザで描画し、全体のスクリーンショットを撮る。
+// 見た目は静的検査では分からないので、書いた本人が画像を見て直すために使う。
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { loadPlaywright } = require("./lib/playwright.cjs");
+
+// 机の上の幅、チャットの横に並べた幅、スマートフォンの幅
+const VIEWS = [
+  { name: "1280-light", width: 1280, scheme: "light" },
+  { name: "1280-dark", width: 1280, scheme: "dark" },
+  { name: "720-light", width: 720, scheme: "light" },
+  { name: "400-light", width: 400, scheme: "light" },
+];
+
+async function main() {
+  const src = process.argv[2];
+  if (!src || src === "-h" || src === "--help" || !fs.existsSync(src)) {
+    console.error("usage: viz-shot <file.html>\n  <file>.shots/ に幅と配色ごとの全体スクリーンショットを書き出す");
+    process.exit(src && !src.startsWith("-") ? 1 : 0);
+  }
+  const file = path.resolve(src);
+  const outDir = file.replace(/\.html?$/, "") + ".shots";
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const { chromium } = loadPlaywright();
+  let browser;
+  try {
+    browser = await chromium.launch(fs.existsSync(chromium.executablePath()) ? {} : { channel: "chrome" });
+  } catch (e) {
+    console.error(`ブラウザを起動できない（Sandbox 内なら Sandbox 外で実行する）: ${e.message.split("\n")[0]}`);
+    process.exit(1);
+  }
+  const problems = [];
+  for (const v of VIEWS) {
+    const page = await browser.newPage({ viewport: { width: v.width, height: 900 }, colorScheme: v.scheme });
+    page.on("pageerror", (e) => problems.push(`${v.name}: スクリプトエラー: ${e.message}`));
+    await page.goto(pathToFileURL(file).href, { waitUntil: "networkidle", timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    // 横にはみ出す要素はスクリーンショットでは切れて見落とすので、数値で知らせる
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (overflow > 1) problems.push(`${v.name}: ページが横に ${overflow}px はみ出す`);
+    const out = path.join(outDir, `${v.name}.png`);
+    await page.screenshot({ path: out, fullPage: true });
+    console.log(out);
+    await page.close();
+  }
+  await browser.close();
+  if (problems.length) {
+    console.log("");
+    for (const p of [...new Set(problems)]) console.log(p);
+  }
+}
+
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});

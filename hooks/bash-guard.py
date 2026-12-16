@@ -450,7 +450,8 @@ def body_file_violation(path, cwd, variables=None):
     problems = report_problems(log, checkout_items(cwd))
     if not problems:
         return None
-    return report_violation(f"{path} の作業記録の checkout の報告が足りない", problems)
+    return (report_violation(f"{path} の作業記録の checkout の報告が足りない", problems)
+            + "\ncheckout がまだ終わっていなければ、報告を本文から外して draft を作る。報告は終えてから書く")
 
 
 def gh_json(cwd, *args):

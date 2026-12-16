@@ -40,10 +40,15 @@ KEY_METRICS = (
     "github.stale_open_prs",
     "github.lead_time_h_median",
     "github.main_ci_failure_rate",
+    "github.escape_rate",
     "git.fix_ratio",
     "feedback.open",
 )
 CI_NOT_FAILED = {"success", "skipped", "cancelled", "neutral", ""}
+FIX_TYPES = {"fix", "hotfix", "bugfix"}
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# GitHub の検索は 1 回に 1000 件までしか返さない。期間を区切って取り、1 区間がこれに達したら欠けを疑う
+SEARCH_CAP = 1000
 
 
 def run(args, cwd):
@@ -123,7 +128,7 @@ def session_metrics(main, cutoff, errors):
     for s in claude:
         for name, count in list(s["skills"].items()) + [(k.lstrip("/"), v) for k, v in s["slash"].items()]:
             skill_uses[name] = skill_uses.get(name, 0) + count
-    return {
+    return human, {
         "sessions": len(human),
         "by_harness": {h: sum(1 for s in human if s["harness"] == h) for h in ("claude", "codex")},
         "user_turns": turns,
@@ -176,7 +181,87 @@ def ci_failure_rate(conclusions):
     return ratio(sum(1 for c in finished if c not in CI_NOT_FAILED), len(finished))
 
 
-def github_metrics(root, since, branch, errors):
+def pr_type(title):
+    """PR タイトルの種類（`fix(scope): …` の fix）。この形でないタイトルは other。"""
+    match = re.match(r"(\w+)(?:\([^)]*\))?!?:", title)
+    return match.group(1).lower() if match else "other"
+
+
+def regressed_by(body):
+    """PR 本文の `Regressed-by: #12, #34` の行が名指しする PR 番号。"""
+    lines = re.findall(r"(?im)^regressed-by:(.*)$", body or "")
+    return [int(number) for line in lines for number in re.findall(r"#(\d+)", line)]
+
+
+def escapes(merged):
+    """merged の PR が Regressed-by で名指しした PR と、名指しした PR。名指しされた PR は merged の外でもよい。"""
+    found = {}
+    for pr in merged:
+        for culprit in regressed_by(pr["body"]):
+            if culprit != pr["number"]:
+                found.setdefault(culprit, []).append(pr["number"])
+    return found
+
+
+def date_ranges(start, end, days=7):
+    """start から end までの日付を、days 日ごとの (最初の日, 最後の日) に区切る。"""
+    ranges = []
+    while start <= end:
+        last = min(start + datetime.timedelta(days=days - 1), end)
+        ranges.append((start.isoformat(), last.isoformat()))
+        start = last + datetime.timedelta(days=1)
+    return ranges
+
+
+def turns_by_pr(prs, sessions):
+    """PR 本文（作業記録）に ID が書かれたセッションの発言数を、その PR に割り当てる。
+
+    複数の PR に書かれたセッションの発言は等分する。手元にセッションが 1 つも無い PR は結果に入れない。
+    """
+    turns = {}
+    for s in sessions:
+        found = UUID.search(os.path.basename(s["file"]))
+        if found:
+            turns[found.group()] = turns.get(found.group(), 0) + s["user_turns"]
+    named = {pr["number"]: set(UUID.findall(pr["body"] or "")) & turns.keys() for pr in prs}
+    shared = {}
+    for ids in named.values():
+        for session in ids:
+            shared[session] = shared.get(session, 0) + 1
+    return {number: sum(turns[session] / shared[session] for session in ids) for number, ids in named.items() if ids}
+
+
+def lead_hours(pr):
+    return (parse_time(pr["mergedAt"]) - parse_time(pr["createdAt"])).total_seconds() / 3600
+
+
+def pr_labels(pr):
+    return [label["name"] for label in pr.get("labels") or []]
+
+
+def grouped(merged, culprits, turns, keys):
+    """keys(pr) が返すグループごとの、マージ数・マージまでの時間・名指しされた数・人の発言数。
+
+    culprits は Regressed-by で名指しされた PR（merged の外のものを含む）。
+    """
+    groups, escaped = {}, {}
+    for pr in merged:
+        for key in keys(pr):
+            groups.setdefault(key, []).append(pr)
+    for pr in culprits:
+        for key in keys(pr):
+            escaped[key] = escaped.get(key, 0) + 1
+    result = {}
+    for key, prs in sorted(groups.items(), key=lambda item: -len(item[1])):
+        counted = [turns[pr["number"]] for pr in prs if pr["number"] in turns]
+        result[key] = {"merged": len(prs),
+                       "lead_time_h_median": round(statistics.median(map(lead_hours, prs)), 1),
+                       "escaped": escaped.get(key, 0),
+                       "human_turns_per_pr": ratio(sum(counted), len(counted))}
+    return result
+
+
+def github_metrics(root, since, branch, sessions, errors):
     date = since.strftime("%Y-%m-%d")
 
     def gh(label, args):
@@ -186,12 +271,21 @@ def github_metrics(root, since, branch, errors):
             return None
         return json.loads(raw)
 
-    merged = gh("マージした PR", ["pr", "list", "--state", "merged", "--search", f"merged:>={date}", "--limit", "500",
-                                 "--json", "createdAt,mergedAt,additions,deletions"])
-    if merged is None:
-        return None
-    mine = gh("自分のマージした PR", ["pr", "list", "--state", "merged", "--author", "@me", "--search", f"merged:>={date}",
-                                      "--limit", "500", "--json", "number"])
+    # 検索の日付は UTC。手元の日付とずれても漏れないよう、翌日まで取る
+    until = datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1)
+    merged = {}
+    for first, last in date_ranges(since.date(), until):
+        found = gh("マージした PR", ["pr", "list", "--state", "merged", "--search", f"merged:{first}..{last}",
+                                     "--limit", str(SEARCH_CAP),
+                                     "--json", "number,title,body,createdAt,mergedAt,additions,deletions,author,labels"])
+        if found is None:
+            return None
+        if len(found) >= SEARCH_CAP:
+            errors.append(f"github: {first}..{last} にマージした PR が {SEARCH_CAP} 本以上あり、数え漏れがある")
+        merged.update((pr["number"], pr) for pr in found)
+    merged = list(merged.values())
+    me = gh("自分のアカウント", ["api", "user"])
+    mine = [pr for pr in merged if (pr.get("author") or {}).get("login") == me["login"]] if me else None
     pr_runs = gh("PR の CI", ["run", "list", "--event", "pull_request", "--created", f">={date}", "--limit", "1000",
                               "--json", "headSha,createdAt,updatedAt"])
     main_runs = gh("既定のブランチの CI", ["run", "list", "--branch", branch, "--event", "push", "--created", f">={date}",
@@ -199,18 +293,29 @@ def github_metrics(root, since, branch, errors):
     stale_before = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=14)).strftime("%Y-%m-%d")
     stale = gh("放置された PR", ["pr", "list", "--state", "open", "--search", f"updated:<{stale_before}", "--limit", "500",
                                  "--json", "number"])
-
-    def hours(pr):
-        return (parse_time(pr["mergedAt"]) - parse_time(pr["createdAt"])).total_seconds() / 3600
+    escaped = escapes(merged)
+    by_number = {pr["number"]: pr for pr in merged}
+    outside = [gh(f"#{number}", ["pr", "view", str(number), "--json", "number,title,labels"])
+               for number in escaped if number not in by_number]
+    culprits = [by_number[number] for number in escaped if number in by_number] + [pr for pr in outside if pr]
+    turns = turns_by_pr(mine or [], sessions)
+    fixes = [pr for pr in merged if pr_type(pr["title"]) in FIX_TYPES]
 
     return {
         "merged_prs": len(merged),
         "my_merged_prs": len(mine) if mine is not None else None,
-        "lead_time_h_median": round(statistics.median(map(hours, merged)), 1) if merged else None,
+        "lead_time_h_median": round(statistics.median(map(lead_hours, merged)), 1) if merged else None,
         "pr_size_median": statistics.median(pr["additions"] + pr["deletions"] for pr in merged) if merged else None,
         "pr_ci_wait_min_median": ci_wait_minutes(pr_runs) if pr_runs else None,
         "main_ci_failure_rate": ci_failure_rate([r["conclusion"] for r in main_runs]) if main_runs else None,
         "stale_open_prs": len(stale) if stale is not None else None,
+        "escaped_prs": len(escaped),
+        "escape_rate": ratio(len(escaped), len(merged)),
+        "regressed_by_coverage": ratio(sum(1 for pr in fixes if regressed_by(pr["body"])), len(fixes)),
+        "prs_with_sessions": len(turns),
+        "by_type": grouped(merged, culprits, turns, lambda pr: [pr_type(pr["title"])]),
+        "by_label": grouped(merged, culprits, turns, pr_labels),
+        "escapes": escaped,
     }
 
 
@@ -242,8 +347,8 @@ def collect(root, days):
     repo = os.path.basename(main)
     errors = []
     ref, branch = default_branch(root)
-    sessions = session_metrics(main, since.timestamp(), errors)
-    github = github_metrics(root, since, branch, errors)
+    human, sessions = session_metrics(main, since.timestamp(), errors)
+    github = github_metrics(root, since, branch, human, errors)
     if github is not None:
         # 自分のセッションの発言を自分の PR で割る。チームの PR で割ると、人が増えるほど自律して見える
         github["human_turns_per_pr"] = ratio(sessions["user_turns"], github["my_merged_prs"]) if sessions["sessions"] else None

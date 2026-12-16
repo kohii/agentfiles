@@ -28,11 +28,16 @@ cwd が main worktree か linked worktree（`<main>-worktree/` か `<main>/.clau
 | `commits` / `fix_ratio` / `reverts` | origin の既定のブランチに入った非 merge コミット、件名が `fix` で始まる割合、revert 数 | `fix_ratio` と `reverts` は品質のガードレール。生産量が増えてもこれらが悪化していないか |
 | `merged_prs` / `my_merged_prs` | 期間内にマージされた PR、そのうち自分が作ったもの | 生産量 |
 | `lead_time_h_median` | PR 作成からマージまでの時間の中央値 | レビュー待ちの長さ |
+| `by_type` | PR タイトルの種類（`fix(scope): …` の `fix`）ごとの、マージ数、マージまでの時間の中央値、すり抜けた数、PR 1 本あたりの人の発言数 | 待ちが長く、すり抜けておらず、人の発言が少ない種類は、人のレビューを省く候補 |
+| `by_label` | 同じ値を PR のラベルごとに出す。複数のラベルが付いた PR は、それぞれのラベルで数える | PR を種類のラベルで分けている repo では、こちらで見る |
 | `pr_ci_wait_min_median` | PR の commit ごとに、最初の CI run の開始から最後の run の終了までの分数の中央値 | エージェントが検証結果を待つ時間。長いと手番が途切れる |
 | `pr_size_median` | マージされた PR の追加 + 削除行数の中央値 | 大きいほどレビューが重い |
 | `main_ci_failure_rate` | 既定のブランチへの push で走った CI run のうち、success・skipped・cancelled・neutral 以外で終わった割合 | 検証の漏れ |
+| `escaped_prs` / `escape_rate` | 期間内にマージされた PR が本文の `Regressed-by: #<番号>` で名指しした PR の数と、期間内のマージ数に対する割合。名指しされた PR のマージは期間より前でもよい。`escapes` は名指しされた PR ごとの、名指しした PR | 検査とレビューをすり抜けた変更が、この期間に見つかった量。品質のガードレール |
+| `regressed_by_coverage` | 不具合修正の PR のうち、`Regressed-by` を書いたものの割合 | 低いと `escape_rate` は実際より低く出る |
 | `stale_open_prs` | 14 日以上更新のない open PR | 仕上がらずに溜まった作業。増えたら新しい作業より整理を優先する |
 | `human_turns_per_pr` | 自分のセッションの発言総数 ÷ `my_merged_prs` | 自律度。下がるほど、PR 1 本あたりの人の手間が少ない |
+| `prs_with_sessions` | 自分の PR のうち、本文（作業記録）に書かれたセッション ID がこのマシンのセッションに当たるものの数 | `by_type` と `by_label` の発言数は、この PR だけで出す。複数の PR に書かれたセッションの発言は等分する。どの PR にも書かれていないセッション（計画、調査）の発言は入らないので、全体の `human_turns_per_pr` より小さく出る |
 
 ## feedback / assets
 
@@ -41,4 +46,4 @@ cwd が main worktree か linked worktree（`<main>-worktree/` か `<main>/.clau
 
 ## 取得できないとき
 
-取得に失敗した値は null になり、理由が `errors` に入る（gh の未認証、オフライン、Sandbox 内など）。`--diff` は `errors` を「取得できなかった」として出し、変化なしとは扱わない。
+取得に失敗した値は null になり、理由が `errors` に入る（gh の未認証、オフライン、Sandbox 内など）。マージした PR は 1 週間ずつ取る。1 週間に 1000 本以上あると数え漏れが出るので、`errors` に入る。`--diff` は `errors` を「取得できなかった」として出し、変化なしとは扱わない。

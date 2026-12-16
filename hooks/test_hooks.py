@@ -317,6 +317,7 @@ class PrStateGateTests(unittest.TestCase):
         self.assertIn(".kohii/PR_BODY.md の作業記録", reason)
         self.assertIn("`指摘 N 件`", reason)
         self.assertIn("を読み直し", reason)
+        self.assertIn("報告を本文から外して draft を作る", reason)  # checkout may still be running
         self.assertNotIn("blocked が残っている", reason)  # a draft may be blocked
         self.assertEqual(reason, guard.violation("gh pr edit 12 -F .kohii/PR_BODY.md", self.repo))
         body_file.write_text(self.pr_body())

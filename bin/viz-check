@@ -179,6 +179,39 @@ for my $phrase ('（1 行の問い）', '裏取りを頼むときの主張文', 
     issue(line_of($phrase), "雛形の例文「$phrase」が残っている。埋めるか、中身のない節ごと消す") if index($doc, $phrase) >= 0;
 }
 
+# --- visualize 雛形の設計メモと図の説明が埋まっているか（雛形を変えたらここも直す）
+for my $phrase ('誰が、何を知っている状態で読むか', 'h1 で言い切る一文', '<!-- この図が示すこと -->') {
+    issue(line_of($phrase), "雛形の「$phrase」が残っている。埋めてから本体を書く") if index($doc, $phrase) >= 0;
+}
+
+# --- 冒頭の一枚絵。最初の h2 より前に図が無いと、結論が文字だけで伝わらない
+{
+    (my $bare = $doc) =~ s{<!--.*?-->}{}gs;
+    last if $doc =~ m{href="assets/review\.css"} || $bare !~ m{<h2\b};
+    my $head = substr($bare, 0, $-[0]);
+    issue(line_of('<h2'), "最初の h2 より前に図が無い。結論を一枚で示す図（svg / viz-links / viz-seq / bars など）を冒頭に置く")
+        unless $head =~ m{<svg\b|<img\b|<canvas\b|\b(?:viz-links|viz-seq|viz-mermaid|bars)\b|```mermaid};
+}
+
+# --- 13px 未満の文字。読めても読む気が失せる
+{
+    my %small;
+    while ($doc =~ m{class="([^"]*)"}g) {
+        for my $cls (split /\s+/, $1) {
+            my $px = $cls =~ /^(?:[a-z-]+:)?text-xs$/ ? 12
+                   : $cls =~ /^(?:[a-z-]+:)?text-\[(\d+(?:\.\d+)?)px\]$/ ? $1
+                   : $cls =~ /^(?:[a-z-]+:)?text-\[(\d*\.?\d+)rem\]$/ ? $1 * 16
+                   : undef;
+            $small{$cls} //= line_of($cls) if defined $px && $px < 13;
+        }
+    }
+    while ($doc =~ m{font-size:\s*(\d+(?:\.\d+)?)(px|rem)}g) {
+        my $px = $2 eq 'rem' ? $1 * 16 : $1;
+        $small{"font-size: $1$2"} //= line_of("$1$2") if $px < 13;
+    }
+    issue($small{$_}, "$_ は 13px 未満。本文は 16px、補足でも 13px 以上にする") for sort keys %small;
+}
+
 if (@issues) {
     print "$_\n" for @issues;
     printf "\n%d 件。「直す」と付いたものは dark mode で読めなくなるので必ず直す。他は意図してやっているなら無視してよい。\n", scalar @issues;

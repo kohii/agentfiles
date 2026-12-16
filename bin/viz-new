@@ -19,9 +19,13 @@ print_parts() {
 これは下地であって天井ではない。意味色(.is-*)だけ図をまたいで一貫させ、
 配色・書体・独自 CSS・inline SVG は題材に合わせて足してよい。
 
-  文字     .mono / .eyebrow(小見出し) / .strike(失効) / .ghost(変更していない周辺)
+  文字     .mono / .strike(失効) / .ghost(変更していない周辺)
+           h1 / h2 / h3 / figcaption は viz.css が大きさを付ける。Tailwind で上書きしなくてよい
            .sig + <span class="kw|ty|pr|co|lit">(シグネチャの色分け)
   ラベル   .chip(丸) / .tag(角・等幅) / .dot(状態の点)
+  量       <div class="bars">
+             <div class="bar is-bad" style="--v:88%"><span>名前</span><i></i><b>2.1 秒</b></div>
+           </div>   --v は最大を 100% とした長さ。数字のタイルを並べる代わりに使う
   面       .card（内側余白つき。詰める・広げるなら Tailwind の p-*） / .note(左罫の注記)
            .hairline / .grid-bg(方眼)
            .frame + <span class="frame-label">名前</span> （マシン境界などの囲み）
@@ -93,8 +97,9 @@ print_parts() {
            縦のレール専用。本文の上に sticky で敷くと画面上部を数百 px 食う
 
 EOF
-    printf '実例: %s\n' "${assets_src/#$HOME/~}/demo.html"
-    printf '検査: viz-check <path>\n共有用の単一 HTML: viz-bundle <path>\n'
+    printf '組み立ての見本: %s\n' "${assets_src/#$HOME/~}/example.html"
+    printf '部品の見本帳: %s\n' "${assets_src/#$HOME/~}/demo.html"
+    printf '検査: viz-check <path>\n見た目の確認: viz-shot <path>（Sandbox 外）\n共有用の単一 HTML: viz-bundle <path>\n'
 }
 
 usage() {
@@ -296,19 +301,32 @@ cat > "$path" <<EOF
 <link rel="stylesheet" href="assets/viz.css">
 <script src="assets/viz.js" defer></script>
 </head>
-<body class="bg-neutral-50 text-neutral-900 antialiased">
-<div class="mx-auto grid max-w-6xl items-start gap-10 px-8 py-10 lg:grid-cols-[minmax(0,1fr)_11rem]">
-<main class="min-w-0 space-y-12">
+<body class="antialiased">
+<!--
+  設計メモ（先に埋めてから本体を書く。残してよい）
+  読み手: 誰が、何を知っている状態で読むか
+  結論: h1 で言い切る一文
+  一枚絵: 冒頭に置く大きな図。何を形で見せるか（流れ・対比・量・構造）
+  節: 各 h2 で言う主張
+-->
+<div class="mx-auto grid max-w-6xl items-start gap-10 px-4 py-10 sm:px-8 lg:grid-cols-[minmax(0,1fr)_11rem]">
+<main class="min-w-0 space-y-16">
 
-  <header class="space-y-3">
-    <h1 class="text-2xl font-bold tracking-tight">$title</h1>
+  <header class="space-y-4">
+    <h1>$title</h1>
+    <p class="max-w-3xl text-lg"><!-- 結論の理由・含意を 1〜2 文 --></p>
   </header>
 
-  <!-- ここに図解 -->
+  <figure class="space-y-4">
+    <!-- 一枚絵 -->
+    <figcaption><!-- この図が示すこと --></figcaption>
+  </figure>
+
+  <!-- 節: <section> + 主張を言う <h2> -->
 
 </main>
 
-<!-- h2 から目次を作る。セクションが少ないなら nav ごと消す -->
+<!-- h2 から目次を作る。節が 4 つ未満なら nav ごと消す -->
 <nav class="viz-toc sticky top-10 hidden lg:block" data-levels="2"></nav>
 </div>
 </body>

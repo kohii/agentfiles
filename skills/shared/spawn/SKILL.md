@@ -13,8 +13,8 @@ codex exec --model gpt-6.2-sol -c 'model_reasoning_effort=medium' -s workspace-w
 ```
 
 - `</dev/null` 必須。stdin 開放だと 30 分以上ハングする
-- 前回文脈を引き継ぐなら `exec resume <session id>`
-- model と effort: 通常は `gpt-6.2-sol` / `medium`、低難易度は `gpt-6-luna` / `xhigh`、重要な設計判断を伴うなら `gpt-6.2-astra` / `medium`
+- 前回文脈を引き継ぐなら `exec resume <session id>`。モデルと推論量は引き継がれないので、`--model` と `-c` を毎回付ける
+- model と effort: 通常は `gpt-6.2-sol` / `medium`、低難易度は `gpt-6-luna` / `xhigh`、重要な設計判断を伴うなら `gpt-6.3-astra` / `medium`
 
 ## Grok
 

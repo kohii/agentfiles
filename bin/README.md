@@ -17,12 +17,14 @@
 
 ## 図解の HTML
 
-visualize・review-map skill が書く HTML のためのコマンド。HTML は共通のアセット `assets/viz/`（`viz.css`・`viz.js`・見本帳の `demo.html`）を使う。
+visualize・review-map skill が書く HTML のためのコマンド。HTML は共通のアセット `assets/viz/`（`viz.css`・`viz.js`・組み立ての見本 `example.html`・部品の見本帳 `demo.html`）を使う。
 
 - `viz-new` は、`agent-workdir <kind>` の場所にアセットをコピーし、それを相対パスで参照する雛形を書く。使える部品の索引も標準出力に出す
   - 索引を skill に書かないのは、読み飛ばされないようにするためと、`viz.css`・`demo.html` とずれる複製を作らないため
   - アセットは毎回上書きするので、同じ場所にある過去の図解も最新のアセットで表示される
-- `viz-check` は、描画せずに分かる崩れ（タグの誤り、存在しないクラス、アセットの参照切れ、dark mode で切り替わらない色指定）を検査する。エージェントは描画結果を見ないので、ここで拾う
+- `viz-check` は、描画せずに分かる崩れ（タグの誤り、存在しないクラス、アセットの参照切れ、dark mode で切り替わらない色指定）と、読みにくさにつながる書き方（冒頭に図が無い、13px 未満の文字、雛形の設計メモの埋め忘れ）を検査する
+- `viz-shot` は、HTML を Playwright で描画し、幅と配色ごとの全体スクリーンショットを `<file>.shots/` に書き出す。横へのはみ出しとスクリプトエラーも出力する。エージェントが見た目を自分で確かめるために使う
+  - Playwright は、手元に無ければ PATH 上の `playwright-cli` が同梱するものを使う（`lib/playwright.cjs`）
 - `viz-bundle` は、アセットを埋め込んで 1 ファイルにする。`--tailwind` で Tailwind の CSS も埋め込む。Markdown と Mermaid の描画には CDN が要る
 
 dark mode は `prefers-color-scheme` で切り替わるので、HTML は light の配色で書けばよい。色は `viz.css` の `--viz-*` トークンと `.is-*` クラスを使う。Tailwind の無彩色のユーティリティは dark 用に読み替えるが、色付きのものは読み替えない。

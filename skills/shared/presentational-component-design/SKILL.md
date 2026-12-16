@@ -1,9 +1,10 @@
 ---
 name: presentational-component-design
-description: UI コンポーネントの見た目をデザインするときに使う。presentational 層に切り出し、状態網羅を視覚で確認する。
+description: UI の見た目だけを先行してデザインし、Storybook で確認できるようにする
 ---
 
-UI の見た目は **presentational コンポーネント**として設計する。データ取得や状態管理を持たず、見た目とそのバリアントだけを担う層に切り出し、状態は props で受け取る。
+UI の見た目は **presentational コンポーネント** として設計する。データ取得や状態管理を持たず、見た目とそのバリアントだけを担う層に切り出し、状態は props で受け取る。
+思いついた案が複数あれば全部作って並べる。
 
 ## 設計の原則
 
@@ -21,6 +22,6 @@ UI の見た目は **presentational コンポーネント**として設計する
 - 長文 / 短文、片寄ったデータなどコンテンツ起因の差分
 - hover / focus / expanded など操作で遷移する状態（props で再現可能にしておく）
 
-## Storybook を使う場合
+## Storybook
 
 上の各バリエーションを独立した story として並べる。操作で遷移を見せるための play 関数や interaction の作り込みはしない（状態を props で開いていれば不要）。

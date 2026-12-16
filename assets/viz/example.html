@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>サムネイル生成の非同期化</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="viz.css">
+<script src="viz.js" defer></script>
+</head>
+<body class="antialiased">
+<!--
+  図解の組み立ての見本（題材は架空）。部品の書式は demo.html。
+  読み手: 変更を承認する人。コードは読まず、何が速くなり何を失うかを知りたい
+  結論: キューに移すと応答は 2.4 秒 → 0.3 秒。代わりに数秒だけ仮画像が出る
+  一枚絵: 変更前と変更後の通り道を並べ、待たされる区間がどこから消えるかを見せる
+  節: 待ち時間の内訳（量）/ 失うもの（場合ごとの表）/ 判断してほしいこと
+-->
+<main class="mx-auto max-w-5xl space-y-16 px-4 py-10 sm:px-8">
+
+  <header class="space-y-4">
+    <h1>サムネイル生成をキューに移すと、アップロードの応答が 2.4 秒から 0.3 秒になる</h1>
+    <p class="max-w-3xl text-lg">遅さの原因は、API が画像を縮小し終わるまで応答を返さないこと。縮小を別のワーカーに任せ、API は受け取ったらすぐ返す。代わりに、縮小が終わるまでの数秒は仮画像が出る。</p>
+  </header>
+
+  <figure class="space-y-4">
+    <div class="grid gap-6 md:grid-cols-2">
+      <div class="card p-6 sm:p-8">
+        <h3 class="mb-6">変更前: 縮小が終わるまで待つ</h3>
+        <div class="viz-links grid justify-items-center gap-y-14">
+          <div class="card w-40 text-center" data-node="b-ui">ブラウザ</div>
+          <div class="card w-40 text-center" data-node="b-api">API</div>
+          <div class="card is-bad w-40 text-center" data-node="b-resize">画像の縮小</div>
+          <div class="viz-link" data-from="b-ui" data-to="b-api">アップロード</div>
+          <div class="viz-link" data-from="b-api" data-to="b-resize" data-color="bad">縮小を待つ 2.1 秒</div>
+          <div class="viz-link" data-from="b-api" data-to="b-ui" data-color="bad">応答 2.4 秒</div>
+        </div>
+      </div>
+      <div class="card p-6 sm:p-8">
+        <h3 class="mb-6">変更後: 受け取ったら返す</h3>
+        <div class="viz-links grid grid-cols-[auto_auto] justify-center gap-x-16 gap-y-14">
+          <div class="card w-32 text-center" data-node="a-ui">ブラウザ</div>
+          <div></div>
+          <div class="card w-32 text-center" data-node="a-api">API</div>
+          <div class="card is-info w-32 text-center" data-node="a-queue">キュー</div>
+          <div></div>
+          <div class="card w-32 text-center" data-node="a-worker">ワーカー</div>
+          <div class="viz-link" data-from="a-ui" data-to="a-api">アップロード</div>
+          <div class="viz-link" data-from="a-api" data-to="a-ui" data-color="ok">応答 0.3 秒</div>
+          <div class="viz-link" data-from="a-api" data-to="a-queue" data-color="info">積む</div>
+          <div class="viz-link" data-from="a-queue" data-to="a-worker" data-color="info">取り出して縮小</div>
+        </div>
+      </div>
+    </div>
+    <figcaption>縮小を待つ区間（赤）が応答の経路から外れ、キューの先（青）に移る。縮小が終わるとワーカーがブラウザに知らせ、画像が差し替わる。</figcaption>
+  </figure>
+
+  <section class="grid items-start gap-8 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <div class="space-y-3">
+      <h2>待ち時間の 9 割は画像の縮小だった</h2>
+      <p>応答 2.4 秒の内訳（直近 1 週間の中央値）。縮小を外せば、残りは保存と検証だけになる。</p>
+    </div>
+    <div class="bars">
+      <div class="bar is-bad" style="--v:88%"><span>画像の縮小</span><i></i><b>2.1 秒</b></div>
+      <div class="bar is-mute" style="--v:8%"><span>原本の保存</span><i></i><b>0.2 秒</b></div>
+      <div class="bar is-mute" style="--v:4%"><span>形式の検証</span><i></i><b>0.1 秒</b></div>
+    </div>
+  </section>
+
+  <section class="space-y-5">
+    <h2>代わりに、縮小が終わるまでの数秒は仮画像が出る</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left">
+        <thead style="color:var(--viz-sub)"><tr><th class="py-2 pr-4 font-medium">場合</th><th class="py-2 pr-4 font-medium">変更前</th><th class="py-2 font-medium">変更後</th></tr></thead>
+        <tbody class="align-top">
+          <tr class="border-t" style="border-color:var(--viz-line)"><td class="py-3 pr-4">通常のアップロード</td><td class="py-3 pr-4">2.4 秒待って縮小済みの画像が出る</td><td class="py-3"><span class="chip is-ok">速くなる</span> 0.3 秒で仮画像、数秒後に差し替わる</td></tr>
+          <tr class="border-t" style="border-color:var(--viz-line)"><td class="py-3 pr-4">縮小に失敗した</td><td class="py-3 pr-4">アップロード自体がエラーになる</td><td class="py-3"><span class="chip is-warn">変わる</span> 原本は残り、仮画像のまま再試行を待つ</td></tr>
+          <tr class="border-t" style="border-color:var(--viz-line)"><td class="py-3 pr-4">直後に一覧を開いた</td><td class="py-3 pr-4">縮小済みの画像が並ぶ</td><td class="py-3"><span class="chip is-warn">変わる</span> 縮小待ちの間は仮画像が並ぶ</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details>
+      <summary class="font-medium">再試行の回数と間隔 <span class="chev">›</span></summary>
+      <p class="mt-2">3 回まで、1 秒・4 秒・16 秒の間隔で試す。3 回とも失敗した画像は管理画面の一覧に出る。</p>
+    </details>
+  </section>
+
+  <section class="space-y-4">
+    <h2>判断してほしいのは、失敗時に仮画像を出し続けてよいか</h2>
+    <p>今はアップロードを失敗させて利用者に気づかせている。変更後は成功に見えるため、縮小の失敗に気づくのは管理画面を見た人だけになる。利用者にも通知するなら、通知の文面と置き場所を決める必要がある。</p>
+  </section>
+
+  <p class="text-sm" style="color:var(--viz-faint)">数字と構成は見本用の架空のもの。</p>
+</main>
+</body>
+</html>
