@@ -39,5 +39,5 @@ work = "~/path/to/work-skills"
 ## この repo の外にあるもの
 
 - 上流から取り込んだ skill（playwright-cli など）と、仕事用の skill は、設定の `[sources]` から配る
-- skill-eval・claude-code-whats-new・pstack-whats-new は、非公開の dotfiles にある eval のケースやレポートを読み書きする
+- skill-eval・claude-code-whats-new は、非公開の dotfiles にある eval のケースやレポートを読み書きする
 - Claude Code の `settings.json` の hook 以外の設定、定期実行（factory-tuning の定点観測、マージ済み worktree の削除）、`~/.agent` をほかの端末から開くための配信（`agent-url` が使う）は、dotfiles で設定している
