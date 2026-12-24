@@ -17,7 +17,7 @@ description: リポジトリをソフトウェアファクトリー化する（�
 - 指標: この skill の `scripts/metrics.py --record <repo>` で今の値を記録し、`--diff` で前回の実行時からの変化を見る。gh を使うので Sandbox 外で実行する。長い推移は `--history`
 - repo にある仕組み: この skill の `scripts/scan.py <repo>`
 - 人が手を貸した箇所。改善の一次材料になる
-  - agent-feedback の受信箱にある、この repo の記録（`agent-feedback ls` の見出しを ` · ` で区切った 2 番目が repo 名）。本文は `agent-feedback path` のファイルで読む
+  - agent-feedback の受信箱にある、この repo の記録（`agent-feedback ls` の見出しを ` · ` で区切った 2 番目が repo 名）。本文は `agent-feedback path` のファイルで読む。`agent-feedback-triage` が退避した分は受信箱に無いので、同じディレクトリの `archive/` にある `<dir>/last-run` より新しいファイルも読む
   - 前回以降に、この repo のセッションで人が打った発言: `scripts/metrics.py --sessions <repo> | xargs -r python3 <session-mining>/scripts/user-turns.py --since <dir>/last-run`（`<session-mining>` は `session-mining` skill のディレクトリ）。ログやスクリーンショットの貼り付け、「動かない」「確認して」、同じ指示の繰り返しを拾い、前後を読んでから扱う
   - 放置された PR とブランチ、main の CI の失敗、hook の迂回（`--no-verify`・`LEFTHOOK_EXCLUDE` など）
 - 前回以降に merge された PR の本文にある検証の記録（`pr-rule` skill の「## 検証」節と作業記録など）
@@ -35,7 +35,7 @@ description: リポジトリをソフトウェアファクトリー化する（�
 - なるべく残る文章が少なくなる直し方を選ぶ
 - 足すだけでなく削る。使われていない skill、守られていないか不要になった指示、遅いだけの検査は削除候補にする。指示を足しても正答率はあまり上がらず、ゲートを増やしすぎると開発が止まる
 - セッションで人が手を貸した問題を直したら、その改善が効くか確信を持てないとき（指示や skill の変更など）は、そのセッションの PR を、改善を載せた回と載せない回で再現させて比べる（`trial.md`）
-- 人の判断が要るもの（リスクの高い領域の扱い、運用の変更、外部サービスの設定、費用が増えるもの）は、案と根拠を示してユーザーに委ねる
+- 人の判断が要るもの（リスクの高い領域の扱い、運用の変更、外部サービスの設定、費用が増えるもの）は、推奨案と根拠を書いた draft PR か issue にしてユーザーに委ねる。最終報告に書くだけでは、返答がないまま持ち越される
 - ファクトリー自体（skill・hook・指示）を書き換える自動化を入れるときは、出力を提案か draft PR までにとどめ、反映は人がレビューする
 
 ## 記録する

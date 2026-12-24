@@ -263,6 +263,8 @@ class PrStateGateTests(unittest.TestCase):
     def test_ready_needs_each_review_round_nested_under_the_review(self):
         self.pr_body(review="- レビュー: skip — 小さい差分")
         self.assertIn("skip しない", guard.violation("gh pr ready", self.repo))
+        self.pr_body(review="- レビュー: skip — ユーザー「review 不要」")
+        self.assertIsNone(guard.violation("gh pr ready", self.repo))
         self.pr_body(review="- レビュー: done — architect のレビューで指摘 0 件")
         self.assertIn("`指摘 N 件`", guard.violation("gh pr ready", self.repo))
         self.pr_body(review="- レビュー: done\n  - code-review: skip — 小さい\n- メモ: 指摘 3 件")
@@ -508,6 +510,15 @@ class SkillGuardTests(unittest.TestCase):
         for command in writes:
             self.assertIsNone(skills.violation(bash(command)), command)
         self.assertEqual(skills.violation(instruction), skills.INSTRUCTION_MESSAGE)
+
+    def test_code_review_waits_for_review_fix_loop(self):
+        def skill(name):
+            return {"tool_name": "Skill", "tool_input": {"skill": name, "args": "high 1213"},
+                    "transcript_path": str(self.log)}
+        self.assertEqual(skills.violation(skill("code-review")), skills.REVIEW_MESSAGE)
+        self.assertIsNone(skills.violation(skill("checkout")))
+        self.load_skill(self.log, "review-fix-loop")
+        self.assertIsNone(skills.violation(skill("code-review")))
 
     def test_other_edits_pass(self):
         for path in [self.repo / "main.py", self.repo / "page.html", self.dir / "scratch.md"]:

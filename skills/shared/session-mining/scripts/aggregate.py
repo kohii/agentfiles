@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """セッション jsonl 群を横断集計し、読むべきセッションと反復エラーを一覧にする。
 
-Usage: aggregate.py <out-dir> [<jsonl-path>...]
-  jsonl を省略すると ~/.claude/projects と ~/.codex/sessions の全件（subagents/ を除く）。
+jsonl を省略すると ~/.claude/projects と ~/.codex/sessions の全件（subagents/ を除く）。
 出力:
   <out-dir>/sessions.json   セッションごとの指標（user_turns, corrections, tool_errors, ...）
   <out-dir>/summary.txt     ツール別エラー上位・Sandbox 無効化率・skill / slash 使用数・深掘り候補
 """
+import argparse
 import collections
 import glob
 import json
 import os
 import re
-import sys
 
 from session_parser import parse_session
 
@@ -85,8 +84,12 @@ def scan(path):
 
 
 def main():
-    out = sys.argv[1]
-    files = sys.argv[2:] or default_files()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("out_dir")
+    parser.add_argument("jsonl", nargs="*")
+    args = parser.parse_args()
+    out = args.out_dir
+    files = args.jsonl or default_files()
     files = list(dict.fromkeys(files))
     os.makedirs(out, exist_ok=True)
     sessions = [scan(f) for f in files]

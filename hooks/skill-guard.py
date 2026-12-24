@@ -7,6 +7,9 @@
   any .md under a skills directory) needs instruction-writing.
 - Posting prose through a connector (a page, message, comment or note) needs
   technical-writing. A short text, such as a one-line reply, passes.
+- Invoking the code-review skill needs review-fix-loop, which says how to name
+  the target: the review forks in the directory the session started in, so a PR
+  number or a range ending in HEAD can review other code than the agent's worktree.
 
 A Bash command writes a Markdown file when it redirects to it, tees to it or
 edits it in place with sed/perl. A command that runs a script writing files
@@ -31,6 +34,10 @@ INSTRUCTION_MESSAGE = (
     "エージェントへの指示（AGENTS.md・CLAUDE.md・SKILL.md・skills ディレクトリの .md）を書く前に"
     " instruction-writing skill を読む。"
     "この会話ではまだ読んでいない。読んだら同じ編集をやり直す。"
+)
+REVIEW_MESSAGE = (
+    "code-review に渡す対象の書き方は review-fix-loop skill にある。"
+    "この会話ではまだ読んでいない。読んだら同じ呼び出しをやり直す。"
 )
 VIEWS = {"visualize", "review-map", "design-doc"}  # HTML pages agents write under these directories
 INSTRUCTION_FILES = {"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "SKILL.md"}
@@ -120,6 +127,8 @@ def requirements(payload):
     if POSTS.fullmatch(tool):
         posts_prose = any(len(text) >= PROSE_LENGTH for text in strings(tool_input))
         return [("technical-writing", WRITING_MESSAGE)] if posts_prose else []
+    if tool == "Skill":
+        return [("review-fix-loop", REVIEW_MESSAGE)] if tool_input.get("skill") == "code-review" else []
     if tool == "Bash":
         targets = bash_writes(tool_input.get("command") or "", payload.get("cwd") or ".")
     elif tool in {"Write", "Edit", "MultiEdit"} and tool_input.get("file_path"):

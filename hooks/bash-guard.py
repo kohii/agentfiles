@@ -376,6 +376,8 @@ def checklist(cwd):
     return "\n".join(["", "", "checkout の項目:", *lines]).rstrip()
 
 
+# The user may waive the review; the report quotes them: `- レビュー: skip — ユーザー「不要」`.
+WAIVED_BY_USER = re.compile(r"ユーザー.*「.+」")
 CODE_REVIEW_LINE = re.compile(r"^\s*[-*]\s+/?code-review\b(.*)$")
 
 
@@ -393,11 +395,12 @@ def report_problems(log, items, ready=False, session=None):
     """What the checkout report in the work log lacks.
 
     Every item needs a status line, and the review line needs nested lines, one per
-    review round, at least one of which counts its findings, plus a code-review line.
+    review round, at least one of which counts its findings, plus a code-review line,
+    unless it quotes the user waiving the review.
     On ready nothing may be blocked and `session` (the session marking the PR ready)
     needs its own line.
     """
-    problems, reported, review, review_rounds = [], set(), None, []
+    problems, reported, review, waived, review_rounds = [], set(), None, False, []
     reports = len(TARGET_LINE.findall(log))
     if reports > 1:
         # Which report is current is ambiguous, and the checks below would mix them.
@@ -418,9 +421,11 @@ def report_problems(log, items, ready=False, session=None):
         reported |= labels
         if REVIEW_LABEL in labels:
             review = found.group(3)
+            waived = bool(WAIVED_BY_USER.search(line))
             rounds = review_rounds = []
-    if review == "skip":
-        problems.append(f"{REVIEW_LABEL}は skip しない。review-fix-loop skill でレビューする")
+    if review == "skip" and not waived:
+        problems.append(f"{REVIEW_LABEL}は skip しない。review-fix-loop skill でレビューする"
+                        "（ユーザーが不要と言ったときだけ、理由にその発言を `ユーザー「…」` と引用して skip にできる）")
     elif review == "done":
         if not any(FINDINGS.search(line) for line in review_rounds):
             problems.append(f"{REVIEW_LABEL}の行の下に、レビュー 1 回ごとに `指摘 N 件` を書いたネストした行が無い")

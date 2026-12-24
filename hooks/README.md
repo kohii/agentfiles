@@ -25,7 +25,7 @@ PR を ready にすることを「検証済み」の宣言として扱う。ど�
 
 - `gh pr create`: `--body-file` を求める。自分の repo への PR では `--draft` も求める
 - `gh pr create`・`gh pr edit` の `--body-file`: checkout の報告があれば、全項目の行とレビューの行がそろっていることを確かめる
-- `gh pr ready`: PR 本文に「検証」節（英語のテンプレートなら「Verification」）と、HEAD を対象にした checkout の報告が 1 つだけあり、全項目がそろい、`blocked` もレビューの skip も無く、実行中のセッションの `セッション:` 行があれば通す
+- `gh pr ready`: PR 本文に「検証」節（英語のテンプレートなら「Verification」）と、HEAD を対象にした checkout の報告が 1 つだけあり、全項目がそろい、`blocked` も、ユーザーの発言を引用していないレビューの skip も無く、実行中のセッションの `セッション:` 行があれば通す
 - `git push`: push 先のブランチ（refspec の宛先、無ければ upstream）に ready の PR があれば止め、draft に戻すよう求める
 
 本文ファイルはコマンドの実行前に読むので、同じ呼び出しの中で書いた内容は検査に反映されない。
@@ -41,13 +41,14 @@ fork からの PR と、`gh` が答えられない（オフライン、未認証
 
 ## skill-guard
 
-Claude Code がファイルを書く前と、コネクタ（MCP）のツールを使う前に、要る skill を読ませる。その会話の transcript に、skill の読み込みか `<skill>/SKILL.md` の Read が無ければ止める。サブエージェントは自分の transcript で判定する。
+Claude Code がファイルを書く前、コネクタ（MCP）のツールを使う前、skill を呼ぶ前に、要る skill を読ませる。その会話の transcript に、skill の読み込みか `<skill>/SKILL.md` の Read が無ければ止める。サブエージェントは自分の transcript で判定する。
 
 | 操作 | 要る skill |
 |---|---|
 | git 管理下の `.md`、git 管理外の `.html`、`visualize`・`review-map`・`design-doc` ディレクトリの `.html` | `technical-writing` |
 | `AGENTS.md`・`CLAUDE.md`・`CLAUDE.local.md`・`SKILL.md`、パスに `skills` を含む `.md` | `instruction-writing` |
 | コネクタでのページ・メッセージ・コメントの投稿（200字未満を除く） | `technical-writing` |
+| `code-review` skill の呼び出し | `review-fix-loop`（レビューの対象の渡し方） |
 
 Bash でのリダイレクト・`tee`・`sed -i` や、ファイルを書くスクリプトに出てくる `.md` も書き込みとして扱う。
 

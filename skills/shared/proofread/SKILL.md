@@ -16,7 +16,7 @@ description: 日本語の文章を改善する。文章の品質を上げたい�
 ## 実行コマンド
 
 ```bash
-agy -p "<request>" --model gemini-4-hydrogen-high --mode accept-edits --print-timeout 10m </dev/null
+agy -p "<request>" --model gemini-helium-high --mode accept-edits --print-timeout 10m </dev/null
 ```
 
 - ワークスペース外のファイル（対象のファイル、`checklist.md`）は、そのディレクトリを `--add-dir` で渡す。渡さないと読めない

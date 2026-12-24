@@ -29,6 +29,6 @@
 
 - Sandbox 内では次が必ず失敗する。最初から Sandbox 外で実行する
   - `open`、Docker / Testcontainers を使うテスト、E2E テスト
-  - `.env*` や `.idea/` を追跡している repo で作業ツリーを書き換える `git`（`rebase`・`checkout`・`reset`）。途中で失敗すると作業ツリーが半端に残る
+  - Sandbox が書き込みを拒否するファイル（`.env*`・`.idea/`・Claude Code の設定や skill など）を追跡している repo で、作業ツリーを書き換える `git`（`rebase`・`checkout`・`reset`・`stash`）。途中で失敗すると作業ツリーが半端に残る
   - セッションを起動したディレクトリの外に書き込むコマンド
 - 一時ファイルは scratchpad に置く（`$TMPDIR` は Sandbox の内と外で別の場所になる）

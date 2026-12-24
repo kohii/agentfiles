@@ -17,7 +17,7 @@ disable-model-invocation: true
 
 ## 手順
 
-1. `git -C ~/dotfiles pull --ff-only` で最新にする。未コミットの変更とぶつかって失敗したら、作業ツリーに手を入れずに続け、そのことを応答に書く。`docs/claude-code-whats-new/<YYYY-wNN>.md` があればその週は処理済み（別のマシンで処理済みのことがある）
+1. Sandbox 外で `git -C ~/dotfiles pull --ff-only` を実行して最新にする。未コミットの変更とぶつかって失敗したら、作業ツリーに手を入れずに続け、そのことを応答に書く。`docs/claude-code-whats-new/<YYYY-wNN>.md` があればその週は処理済み（別のマシンで処理済みのことがある）
 2. 週の一覧から未処理の週を決める。引数で週が指定されていればそれだけを扱う。ファイルが1つも無い初回は最新週だけ。未処理が3週を超えるときは新しい方から3週だけ扱い、飛ばした週を末尾に明記する
 3. 扱う週の本文を出す。バグ修正の節は既定で件数だけになる。自分が使っている機能の退行や挙動の変化を確かめたいときだけ `--fixes` を付けて読む
 4. `~/.claude/CLAUDE.md`、`~/dotfiles/agentfiles/`（skill・hook・常時指示）、dotfiles の `home/.claude/settings.json` を読み、ユーザーの使い方と現在の設定を把握する

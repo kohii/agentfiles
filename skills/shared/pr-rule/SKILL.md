@@ -14,7 +14,7 @@ description: GitHubでPRを作成・更新・コメントする時のルール�
 
 ## PR 本文
 
-ファイルに書き、`gh pr create` / `gh pr edit` に `--body-file` で渡す。置き場は worktree 内の `.kohii/PR_BODY.md`。既存の PR を直すときは `gh pr view --json body -q .body` から起こす。
+ファイルに書き、`gh pr create` / `gh pr edit` に `--body-file` で渡す。hook がコマンドの実行前に本文を検査するので、ファイルへの書き込みと `gh` は別の呼び出しに分ける。置き場は worktree 内の `.kohii/PR_BODY.md`。既存の PR を直すときは `gh pr view --json body -q .body` から起こす。
 
 本文は、読み手が diff を開く前に1分で変更を掴めるようにする。50行以内を目安に次の節をこの順で置き、書くことのない節は省く。
 
@@ -32,6 +32,7 @@ description: GitHubでPRを作成・更新・コメントする時のルール�
 - 同スタック内の PR の順序は GitHub が PR 画面に表示するので書かない
 - UI が変わる PR はスクリーンショットまたは録画を、`gh pr create` / `gh pr edit` の `--attach` で添付する
   - 見た目やバリエーションは文章で説明するより画像で示す
+  - 切り抜きなどの加工をした画像は、添付する前に開いて確かめる
 - Linear の関連 Issue があれば書く
   - `Closes <issue番号>` → PR マージで自動 Done
   - `Refs <issue番号>` → 関連づけ
